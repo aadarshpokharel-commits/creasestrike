@@ -1,129 +1,137 @@
-# CreaseStrike — 3D Motion-Controlled Cricket Game
+# CreaseStrike
 
-CreaseStrike is a browser-based 3D cricket batting game built with **React**, **TypeScript**, **Three.js / React Three Fiber**, **Node.js**, **Express**, and **Socket.IO**. Open the stadium on your desktop, scan the QR code with your smartphone, hold your phone like a cricket bat, and physically swing to hit 3D cricket deliveries!
+A first-person 3D cricket batting game that runs in the browser. Bat with the keyboard or mouse, or pair a phone by QR code and use it as the bat.
 
----
+Built with React, TypeScript, Three.js (React Three Fiber), Node.js, Express and Socket.IO.
 
-## Features Implemented
+![The fast bowler gathering, striding and releasing the ball](docs/images/bowler-action.jpg)
 
-### Desktop 3D Cricket Game
-- **Floodlit International Cricket Stadium** (`StadiumScene.tsx`): procedural mowed striped grass outfield, sandy clay pitch with creases, 30-yard inner circle, boundary rope, LED perimeter advertising boards (original fictional brands), 6 floodlight towers, live canvas-rendered **Jumbotron scoreboard**, animated **InstancedMesh crowd** (reacts to 4s, 6s, and wickets), and **Six Fireworks** burst.
-- **Articulated 3D Characters** (`CricketCharacters.tsx`): animated batsman (right/left-handed stance, backlift, shot swings, celebration/dismissal), bowler run-up & windmill bowling action, crouched wicketkeeper, and 9 outfielders.
-- **Deterministic Cricket Physics & Shot Engine** (`shared/src/physics/`):
-  - Deliveries: Straight, Medium Pace, Fast, Slower Ball, Bouncer, Yorker, Outswinger, Inswinger — each with configurable speed, pitch bounce location, restitution, swing acceleration, and seam deviation.
-  - Bat-ball timing engine: `early`, `perfect`, `good`, `late`, and `miss` windows with real flight trajectory simulation (gravity, air drag, bounce restitution, rolling friction).
-  - Shot variety: Straight Drive, Cover Drive, Off Drive, On Drive, Pull Shot, Hook Shot, Cut Shot, Defensive Block, Lofted Shot.
-  - Stump & bail knock physics (`rapierStumps.ts` with `@dimforge/rapier3d-compat` integration and deterministic rigid-body fallback).
-- **Cinematic Camera Controller** (`CameraController.tsx`): smooth orbit on menu, locked batting POV during delivery, dynamic follow-cam on boundaries & sixes, dramatic low angle on bowled wickets.
-- **Audio Engine** (`audioEngine.ts`): Howler master-gain + synthesized Web Audio willow bat crack, pitch bounce, swing whoosh, wooden stump rattle, stadium crowd roar, six celebration horn, and ambience.
-- **Game Modes**: Quick Play (6-ball over), Practice Nets (unlimited balls + live speed slider), Six Ball Challenge (6 balls, 1 wicket), and Tournament bracket (architecture ready with playable opening fixture).
-- **Scoring & UI**: Live TV-style scorebug, overs/balls/runs/wickets/SR/RR, over ball tracker, timing feedback banners, Pause overlay, Settings (sound, volume, stance, difficulty, bounce guide), How to Play, Results screen with ball-by-ball recap, and server-persisted **Leaderboard**.
+**Status: in development.** It is playable, but the match is not yet a full simulation. See [Known limitations](#known-limitations).
 
-### Smartphone Motion Controller (`/controller?session=<ID>`)
-- **QR Code Pairing**: Desktop generates a unique 6-character session ID and encodes the LAN/public URL into a scannable QR code.
-- **Real-Time Socket.IO Sync**: Implements `create-session`, `join-session`, `session-connected`, `controller-ready`, `calibration-start`, `calibration-complete`, `swing-detected`, `ball-delivered`, `shot-result`, `score-update`, `game-over`, `heartbeat`, automatic reconnection (with `reconnectToken`), rate-limiting, and input sanitization.
-- **True Sensor Pipeline**: Uses `DeviceMotionEvent` and `DeviceOrientationEvent` with explicit iOS 13+ permission prompts, secure-context checks (`HTTPS` detection), adaptive 2-step calibration (neutral stance + test swing), and low-pass filtered peak swing detection (`swingDetector.ts`). Never fakes sensor readings.
-- **Touch / Swipe Bat Fallback**: When motion sensors are denied, unavailable, or accessed over plain HTTP on local Wi-Fi, players can immediately use the physical **Swipe Pad** to swing toward leg/straight/off/loft/defend.
+## What works
 
----
+- **Batting:** first-person view, eight shots, and early, good, perfect and late timing.
+- **Bowling:** 12 delivery types that vary in speed, length, line, swing and seam movement.
+- **Fast bowler:** a rigged, textured 3D character with eight animation clips. The ball starts from his hand at the release frame. See the [bowler guide](docs/BOWLER.md).
+- **Ball flight:** gravity, bounce, swing and seam before the bat; gravity, air drag, bounce and friction after it.
+- **Modes:**
 
-## Project Structure
+  | Mode | Balls | Wickets |
+  |---|---|---|
+  | Quick Play | 6 | 3 |
+  | Practice Nets | Unlimited, with speed and delivery controls | No practical limit |
+  | Six Ball Challenge | 6 | 1 |
+  | Tournament | 12 per match | 3 |
 
-```
-cricket-game/
-├── shared/          # Shared TypeScript types, constants, socket contracts, physics & shot engine
-├── server/          # Node.js + Express + Socket.IO backend (sessions, rate-limit, leaderboard, LAN IP)
-├── client/          # React + Vite + Three.js / R3F + Tailwind + Mobile Controller
-├── .env.example     # Environment variable template
-└── package.json     # npm workspaces & root dev/build/test scripts
-```
+  The tournament is a three-match knockout. Progress is saved in the browser.
+- **Phone controller:** QR pairing, calibration, swing detection and a swipe pad. See [Play with a phone](#play-with-a-phone).
+- **Match display:** scoreboard, shot analysis, ball speed, results screen and a leaderboard stored on the server.
+- **Sound:** generated in the browser; no recordings.
 
----
+## Run it
 
-## Local Setup & Running
+You need Node.js 18 or later and npm. Development has used Node 26.
 
-### Prerequisites
-- **Node.js** 18+ (tested on Node v26.13.1)
-- **npm** 9+
-
-### Install & Start (Dev Mode)
 ```bash
 npm install
 npm run dev
 ```
-This builds `@creasestrike/shared` and starts:
-- **Backend server**: `http://localhost:3001` (Express + Socket.IO, binds `0.0.0.0`)
-- **Frontend client**: `http://localhost:5173` (Vite dev server with `--host` and `/api` + `/socket.io` proxy)
 
-Open `http://localhost:5173` on your desktop!
+Open `http://localhost:5173`. The game server runs on port 3001.
 
-### Connecting Your Smartphone on Local Wi-Fi
-1. Ensure your laptop and smartphone are on the **same Wi-Fi network**.
-2. Click **Play with Phone** on the desktop menu.
-3. The QR code automatically detects your laptop's LAN IPv4 address (via `/api/network-info`) and points to `http://<LAN_IP>:5173/controller?session=<ID>`.
-4. Scan the QR code with your phone camera.
-   - **Important note on HTTPS & motion sensors**: Modern iOS Safari and Android Chrome restrict `DeviceMotionEvent` to **HTTPS** (secure contexts). On plain `http://<LAN_IP>:5173`, the controller honestly detects `insecure_context` and automatically enables the **Swipe Pad** fallback. To use physical accelerometer/gyroscope swinging on your phone, serve over HTTPS (e.g. via `cloudflared tunnel`, `ngrok`, or production deployment) and set `PUBLIC_URL` / `VITE_CONTROLLER_BASE_URL` to your `https://` URL.
+To inspect the bowler, open `http://localhost:5173/preview/bowler`. You can view him from each side, play each clip and change the speed.
 
-### Keyboard & Mouse Controls (Desktop)
-| Key | Action |
+## Controls
+
+| Key | Shot |
 |---|---|
-| `Space` / `Enter` | Straight Drive |
-| `W` / `↑` | Lofted Six Shot |
-| `A` / `←` | On Drive (Leg Side) |
-| `D` / `→` | Cover Drive (Off Side) |
-| `Q` | Pull / Hook Shot |
-| `E` | Cut Shot |
-| `S` / `↓` | Defensive Block |
-| `P` / `Esc` | Pause / Close Modal |
+| `Space` or `Enter` | Straight drive |
+| `W` or `↑` | Lofted drive |
+| `A` or `←` | On drive (leg side) |
+| `D` or `→` | Cover drive (off side) |
+| `Q` | Pull or hook |
+| `E` | Cut |
+| `C` | Late cut |
+| `S` or `↓` | Defensive block |
+| `P` or `Esc` | Pause |
 
-On-screen batting buttons are also available in the bottom-right HUD for quick mouse testing.
+The on-screen buttons at the bottom right play shots with a mouse.
 
----
+## Play with a phone
 
-## Environment Variables
+1. Connect the phone and computer to the same Wi-Fi.
+2. Choose **Play with Phone** and scan the QR code.
+3. Follow the steps on the phone.
 
-Copy `.env.example` to `.env` if you want custom values:
+**Phones allow motion sensors only over HTTPS.** `npm run dev` uses HTTP, so the phone falls back to the swipe pad. To try motion control, serve the game over HTTPS, for example through a tunnel, and set `VITE_CONTROLLER_BASE_URL` to that address.
 
-| Variable | Default | Description |
+Pairing and swing messages have been tested with a scripted phone. **Motion control has not been tested on a physical phone.**
+
+## Settings
+
+All settings are optional.
+
+| Variable | Default | Purpose |
 |---|---|---|
-| `PORT` | `3001` | Backend HTTP/WebSocket port |
-| `HOST` | `0.0.0.0` | Network interface to bind |
-| `PUBLIC_URL` | — | Optional HTTPS origin encoded into QR codes in production |
-| `SESSION_TTL_MS` | `1800000` | Session expiration timeout in ms (30 min) |
-| `VITE_SERVER_URL` | *(same origin)* | Optional explicit Socket.IO server URL for client |
-| `VITE_CONTROLLER_BASE_URL` | *(auto)* | Optional override for mobile controller URL inside QR code |
-| `SUPABASE_URL` / `SUPABASE_ANON_KEY` | — | Reserved in `.env.example` for optional external leaderboard persistence |
+| `PORT` | `3001` | Server port |
+| `HOST` | `0.0.0.0` | Network interface to listen on |
+| `PUBLIC_URL` | none | Public address reported by the server for QR codes |
+| `SESSION_TTL_MS` | `1800000` | Phone session lifetime (30 minutes) |
+| `CLIENT_DEV_PORT` | `5173` | Client port reported for QR codes during development |
+| `VITE_SERVER_URL` | same address as the page | Socket.IO server |
+| `VITE_CONTROLLER_BASE_URL` | detected | Address used in the QR code |
 
----
+Set the server variables in your shell; the server does not read a `.env` file. Put the `VITE_` variables in `client/.env.local`, or set them in your shell before starting or building the client. The Supabase entries in `.env.example` are not used.
 
-## Build, Typecheck & Test Commands
+## Test and build
 
 ```bash
-npm run typecheck   # TypeScript checks across shared, server, and client
-npm test            # Vitest unit tests (physics, shot engine, scoring, swing detection)
-npm run build       # Production build for shared, server, and client
-npm start           # Start production server (serves client/dist + API + Socket.IO)
+npm run typecheck   # shared, server and client
+npm test            # 23 unit tests
+npm run build       # production build
+npm start           # serve the built game on port 3001
 ```
 
----
+The tests cover ball flight, shots, scoring, swing detection and the bowler's timing. The server and full matches have no automated tests.
 
-## Production Deployment
+To host the game, run `npm run build` and `npm start` behind an HTTPS proxy that supports WebSockets.
 
-1. Run `npm run build`.
-2. Start the server with `NODE_ENV=production PUBLIC_URL=https://your-domain.com npm start` (from the `server/` workspace or root `npm start`).
-3. Put the server behind an **HTTPS reverse proxy** (Caddy, Nginx, Render, Railway, Fly.io, etc.) with WebSocket upgrade headers enabled so iOS/Android `DeviceMotionEvent` permissions work seamlessly.
+## Known limitations
 
----
+- **Fielders do not stop the ball or affect runs.** Runs come from how far the ball travels. A badly timed high shot is out caught if it lands near a fielder, but nobody actually catches it.
+- **Contact depends on timing only.** Where the bat is does not matter yet, so well-timed attacking shots almost always reach the boundary.
+- **Wides and no-balls are random.** They are not judged from the ball or the bowler's foot.
+- **Some dismissals never happen:** LBW and run out. There are also no byes.
+- **Pausing after the last ball** can let an extra ball be bowled.
+- **If the desktop page reconnects,** a paired phone must be paired again.
+- **Other players are placeholders.** The umpire, keeper and fielders are still mannequins, and the first-person bat has no hands. The umpire signals only "out".
+- **Stumps break with a scripted animation.** The Rapier physics library is loaded but does not drive them.
 
-## Current Verification & Known Limitations
+The [audit and plan](docs/AUDIT_AND_PLAN.md) has the measurements and the planned fixes. It was written before the new bowler was added.
 
-### Verified
-- All 3 TypeScript workspaces (`shared`, `server`, `client`) pass strict typechecking (`npm run typecheck`).
-- 11 Vitest unit tests pass covering ball delivery/bounce, six trajectories, shot classification, directionality, misses/bowled wickets, scoring/overs/SR/RR, adaptive calibration, jitter filtering, and swing cooldown.
-- Production Vite + `tsc` build succeeds cleanly.
+## Project layout
 
-### Known Limitations / Next Enhancements
-- **Character assets**: Characters use stylized articulated 3D geometry rather than rigged GLB/GLTF models so the game loads instantaneously with zero external asset licensing risk. You can drop rigged GLB models into `client/src/game/entities/` anytime.
-- **Rapier3D WASM**: `@dimforge/rapier3d-compat` is initialized lazily in `rapierStumps.ts` and falls back to deterministic rigid-body kinematics if WASM loading is restricted; flying stumps work reliably in both modes.
-- **Supabase leaderboard**: Leaderboard currently persists locally to `server/data/leaderboard.json` out of the box without requiring external API keys.
-- **Tournament mode**: Quarter-Final fixture is immediately playable; Semi-Final and Grand Final progression persistence can be added next.
+| Folder | Contents |
+|---|---|
+| `shared/` | Types, ball flight, shot rules and scoring |
+| `server/` | Phone sessions, leaderboard and static hosting |
+| `client/` | The 3D game, menus and phone controller |
+| `tools/bowler/` | Blender scripts that build the bowler |
+| `docs/` | Audit, plan and bowler guide |
+
+## Credits
+
+| Asset | Source | Licence |
+|---|---|---|
+| Bowler's body, base clothing and shoe meshes, eyes, base hair and skin photographs | [MakeHuman](https://static.makehumancommunity.org/makehuman.html) system assets, modified for this project | Listed as CC0 |
+| Bowler's kit design, textures, collar, beard, ball and animations | Made for this project | See below |
+| `Xbot.glb`, used for the umpire, keeper and fielders | Mixamo mannequin, already in the project | **Not confirmed.** To be checked or replaced |
+| Inter, Barlow Condensed and JetBrains Mono | Google Fonts, loaded from Google | SIL Open Font License |
+
+The bowler was built with [Blender](https://www.blender.org/) and the [MPFB](https://static.makehumancommunity.org/mpfb.html) add-on. MPFB is GPL software, and none of its code is included here.
+
+Team names, crests and kits are fictional.
+
+## Licence
+
+No licence has been chosen for this project. You may view the code, but no permission to reuse it is given.
