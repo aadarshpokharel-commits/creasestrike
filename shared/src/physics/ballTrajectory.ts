@@ -45,6 +45,8 @@ export function createDeliverySpec(options: {
   releasedAt?: number;
   isFreeHit?: boolean;
   allowExtras?: boolean;
+  /** Where the ball really left the bowler's hand. Defaults to a nominal over-the-wicket release. */
+  releasePos?: Vec3;
 }): DeliverySpec {
   const rng = options.rng ?? Math.random;
   const difficulty = options.difficulty ?? 'medium';
@@ -66,11 +68,13 @@ export function createDeliverySpec(options: {
   const speedMs = (speedKmh / 3.6) * 0.66;
 
   // Bowler releases over the wicket (slightly closer to camera if no-ball overstep)
-  const releasePos: Vec3 = {
+  const nominalRelease: Vec3 = {
     x: 0.34 + lerp(-0.04, 0.04, rng()),
     y: 2.08 + lerp(-0.06, 0.08, rng()),
     z: PITCH.BOWLER_CREASE_Z + (isNoBall ? 0.55 : -0.15),
   };
+
+  const releasePos: Vec3 = options.releasePos ? { ...options.releasePos } : nominalRelease;
 
   const bounceZ = lerp(preset.bounceZRange[0], preset.bounceZRange[1], rng());
   const wideOffset = isWide ? (rng() > 0.5 ? 1.04 : -1.04) : 0;

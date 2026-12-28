@@ -1,3 +1,5 @@
+import { timeToRelease, type ReleaseEvent } from '../game/bowler/BowlerController';
+import { awaitRelease } from '../game/bowler/releaseSignal';
 import { useCallback, useEffect, useRef } from 'react';
 import {
   PHYSICS,
@@ -143,9 +145,13 @@ export function DesktopGamePage() {
     swungThisBallRef.current = false;
     store.startRunup();
 
-    schedule(() => {
+    // The bowler's hand decides when and where the ball starts. `hand` is null only if the model never loaded.
+    const release = (hand: ReleaseEvent | null) => {
       const cur = useGameStore.getState();
       if (cur.phase !== 'runup') return;
+      clearAllTimers();
+      awaitRelease(null);
+      const lateMs = (hand?.lateBy ?? 0) * 1000;
 
       const practiceType =
         cur.mode === 'practice' && cur.settings.practiceDeliveryType !== 'random'
@@ -159,11 +165,12 @@ export function DesktopGamePage() {
         overrideSpeedKmh: cur.mode === 'practice' ? cur.settings.practiceSpeedKmh : undefined,
         isFreeHit: cur.score.nextBallFreeHit,
         allowExtras: cur.mode !== 'practice',
-        releasedAt: Date.now(),
+        releasePos: hand ? { x: hand.position.x, y: hand.position.y, z: hand.position.z } : undefined,
+        releasedAt: Date.now() - lateMs,
       });
 
       audioEngine.playBowlRelease();
-      cur.releaseDelivery(delivery, performance.now());
+      cur.releaseDelivery(delivery, performance.now() - lateMs);
 
       const socket = getSocket();
       if (cur.session?.sessionId && socket.connected) {
@@ -202,7 +209,9 @@ export function DesktopGamePage() {
           }, 1750);
         }
       }, missDelayMs);
-    }, PHYSICS.RUNUP_DURATION_MS);
+    };
+    awaitRelease(release);
+    schedule(() => release(null), (timeToRelease() + 1.2) * 1000);
   }, [clearAllTimers, schedule]);
 
   // Auto-bowl shortly after entering `ready` phase

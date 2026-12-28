@@ -62,27 +62,27 @@ function createLeatherBallTexture(): THREE.CanvasTexture {
   c.height = h;
   const ctx = c.getContext('2d')!;
 
-  // Rich crimson cherry leather base
-  ctx.fillStyle = '#8d111a';
+  // White limited-overs ball, matching the one in the bowler's hand
+  ctx.fillStyle = '#e9e4d6';
   ctx.fillRect(0, 0, w, h);
 
   // Subtle leather sheen variation
   for (let i = 0; i < 3200; i++) {
-    ctx.fillStyle = i % 2 === 0 ? 'rgba(220,38,38,0.12)' : 'rgba(60,5,10,0.18)';
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.14)' : 'rgba(120,110,90,0.10)';
     ctx.fillRect(Math.random() * w, Math.random() * h, 2, 2);
   }
 
   // Subtle gold embossed quarter band
-  ctx.fillStyle = 'rgba(245, 200, 90, 0.45)';
+  ctx.fillStyle = 'rgba(120, 100, 60, 0.45)';
   ctx.fillRect(w * 0.22, h * 0.2, 6, 42);
   ctx.fillRect(w * 0.72, h * 0.65, 6, 42);
 
   // Crisp double-stitched white cricket seam around equator
   const mid = h / 2;
-  ctx.fillStyle = '#5c090e';
+  ctx.fillStyle = '#cfc8b6';
   ctx.fillRect(0, mid - 12, w, 24);
   for (let x = 0; x < w; x += 14) {
-    ctx.fillStyle = '#f8fafc';
+    ctx.fillStyle = '#6f6a5e';
     ctx.fillRect(x, mid - 9, 8, 3);
     ctx.fillRect(x + 3, mid - 3, 8, 2.5);
     ctx.fillRect(x + 3, mid + 1, 8, 2.5);
@@ -215,9 +215,9 @@ export function CricketBall() {
       return;
     }
 
-    // Ball waiting in bowler's real hand during run-up!
+    // During the run-up the bowler model carries its own ball; only track where it is
     if (phase === 'runup') {
-      ball.visible = true;
+      ball.visible = false;
       shadow.visible = false;
       marker.visible = false;
       trail.visible = false;
