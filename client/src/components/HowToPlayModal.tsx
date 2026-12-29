@@ -43,19 +43,19 @@ export function HowToPlayModal({ open, onClose }: { open: boolean; onClose: () =
           <div className="rounded-2xl border border-emerald-400/25 bg-emerald-500/10 p-4">
             <div className="font-display text-lg font-bold uppercase text-emerald-300">1. Pair via QR Code</div>
             <p className="mt-1">
-              Click <strong>Play with Phone</strong> on desktop. Scan the QR code using your iPhone or Android camera on the same Wi-Fi network (or HTTPS tunnel URL).
+              Choose <strong>Play with Phone</strong> and scan the code with a phone on the same Wi-Fi. The first time, the phone warns about this computer's own certificate; continue past it. Then tap <strong>Use as a bat</strong> and allow motion.
             </p>
           </div>
           <div className="rounded-2xl border border-sky-400/25 bg-sky-500/10 p-4">
-            <div className="font-display text-lg font-bold uppercase text-sky-300">2. Grant Sensors & Calibrate</div>
+            <div className="font-display text-lg font-bold uppercase text-sky-300">2. Calibrate</div>
             <p className="mt-1">
-              Tap <strong>Motion Bat</strong> to grant real accelerometer & gyroscope access. Hold the phone comfortably like a bat handle during step 1, then perform one smooth test swing to tune your personal threshold.
+              Point the phone at the screen, then stand side-on with it hanging down like a bat, then play three straight drives. This teaches the game your grip, your stance and your normal swing. Recalibrate whenever it feels off.
             </p>
           </div>
           <div className="rounded-2xl border border-amber-400/25 bg-amber-500/10 p-4">
             <div className="font-display text-lg font-bold uppercase text-amber-300">3. Hold & Swing</div>
             <p className="mt-1">
-              Swing forward for a straight drive, angle left for leg-side pulls/on-drives, right for cover drives & cuts, or lift higher to launch a massive six. On plain HTTP Wi-Fi, the phone automatically enables the physical <strong>Swipe Pad</strong> fallback.
+              Play real strokes: down the line to drive, across the body to pull, towards the off side to cut, up through the ball to loft it, and a short push to block. Swing as the ball reaches you. Hold the phone tightly and keep the space around you clear.
             </p>
           </div>
         </div>

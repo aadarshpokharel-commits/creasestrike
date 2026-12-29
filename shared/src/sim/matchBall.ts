@@ -4,7 +4,7 @@ import { createRng, sampleDeliveryPosition } from '../physics/ballTrajectory.js'
 import type { BallOutcome, DeliverySpec, InputSource, ShotType, SwingEvent, Vec3 } from '../types/game.js';
 import type { HandContact } from './catchDetection.js';
 import { STEP, copyBall, predictPath, stepBall, type BallState } from './ball.js';
-import { clamp, collideBat, gauss, nameShot, planSwing, type SwingPlan } from './bat.js';
+import { clamp, collideBat, gauss, nameShot, planSwing, timeAtZ, type SwingPlan } from './bat.js';
 import { BOWLER, FIELDING, KEEPER, type Fielder, type Interception } from './field.js';
 import { FielderManager } from './fielderManager.js';
 
@@ -28,6 +28,12 @@ interface Contact {
 const RUN = { REACT: 0.3, FIRST: 3.15, NEXT: 3.0, SAFE: 0.96 } as const;
 const STUMP_HALF = PITCH.STUMP_SPREAD / 2 + PITCH.STUMP_RADIUS + PITCH.BALL_RADIUS - 0.008;
 const PADS_Z = 8.92;
+/** A swing seen this long before the ball arrives is only a practice swish, seconds. */
+const TOO_SOON = 0.45;
+/** Longest the ball may wait on the bat for a phone's final reading, seconds. */
+const MAX_HOLD = 0.12;
+/** A ball this far down the pitch has reached the batter. */
+const WAIT_Z = 8.78;
 
 export interface MatchBallOptions {
   seed?: number;
@@ -61,6 +67,9 @@ export class MatchBall {
   private now: () => number;
   private events: MatchEvent[] = [];
   private carry = 0;
+  /** Seconds the ball has waited for a phone, and the stroke it is waiting for. */
+  private held = 0;
+  private notice: number | null = null;
   private stage: 'bowled' | 'free' | 'held' = 'bowled';
   private pitched = false;
   private wide = false;
@@ -96,6 +105,64 @@ export class MatchBall {
     return true;
   }
 
+  /**
+   * A phone has been swung. The reading comes while the bat is still speeding up and again once it has peaked,
+   * so a later reading of the same stroke replaces the first until the ball has been hit.
+   * `impactIn` is how far ahead of now the bat is, or was, at its fastest, seconds.
+   */
+  playMotion(event: SwingEvent, impactIn: number, help = 1): 'played' | 'practice' | 'ignored' {
+    const m = event.motion;
+    if (!m || this.dead || this.stage !== 'bowled') return 'ignored';
+    const before = this.swing?.swing.motion;
+    const newer = before?.id === m.id && m.revision > before.revision;
+    if (this.swing && !(newer && (this.swing.provisional || this.time < this.swing.hitAt - 0.01))) {
+      // Only a small push of the bat can be followed by a real stroke at the same ball
+      const upgrade = before && this.swing.kind === 'block' && m.shot !== 'defensive' && this.time < this.swing.hitAt - 0.02;
+      if (!upgrade) return 'ignored';
+    }
+    const now = this.time + this.carry;
+    const impactAt = now + this.held + impactIn;
+    if (impactAt < timeAtZ(this.spec, 8.4) - TOO_SOON) {
+      if (this.notice === m.id) this.notice = null;
+      if (before?.id === m.id) this.swing = null;
+      return 'practice';
+    }
+    this.swing = planSwing(this.spec, event, this.swing?.pressedAt ?? now, this.rng, { impactAt, help });
+    this.notice = null;
+    if (!this.swing.provisional) this.catchUp();
+    return 'played';
+  }
+
+  /** A phone has started a stroke that is too young to read. The ball waits a moment at the bat for it. */
+  expectMotion(id: number): void {
+    if (this.stage === 'bowled' && !this.swing) this.notice = id;
+  }
+
+  /** The movement came to nothing. */
+  cancelMotion(id: number): void {
+    if (this.notice === id) this.notice = null;
+    if (this.stage === 'bowled' && this.swing?.provisional && this.swing.swing.motion?.id === id) this.swing = null;
+  }
+
+  /** The bat was, in truth, already there: check the last few hundredths of a second. */
+  private catchUp(): void {
+    const plan = this.swing!;
+    for (let t = Math.max(0, plan.hitAt - 0.035); t <= this.time; t += STEP / 16) {
+      const s = sampleDeliveryPosition(this.spec, t);
+      const hit = collideBat(plan, t, s.pos, s.vel);
+      if (!hit) continue;
+      this.ball.pos = s.pos;
+      this.onBat(t, hit.vel, hit.faceness, hit.exitSpeed);
+      return;
+    }
+  }
+
+  private waiting(): boolean {
+    if (this.stage !== 'bowled' || this.held >= MAX_HOLD) return false;
+    if (this.swing) return this.swing.provisional && this.time >= this.swing.hitAt;
+    return this.notice !== null && this.ball.pos.z >= WAIT_Z;
+  }
+
   /** Seconds since release when the bowled ball has gone past the batter. */
   get pastBatter(): boolean { return this.inPlay || this.ball.pos.z > PITCH.STRIKER_CREASE_Z; }
 
@@ -109,6 +176,14 @@ export class MatchBall {
     this.carry += Math.max(0, seconds);
     while (this.carry >= STEP) {
       this.carry -= STEP;
+      if (this.waiting()) {
+        this.held += STEP;
+        if (this.held >= MAX_HOLD && this.swing) {
+          this.swing.provisional = false; // no more news: play the forecast
+          this.catchUp();
+        }
+        continue;
+      }
       this.step();
     }
     const out = this.events;
@@ -153,7 +228,7 @@ export class MatchBall {
       const s = sampleDeliveryPosition(spec, t);
       this.ball.pos = s.pos;
       this.ball.vel = s.vel;
-      if (this.swing && t >= this.swing.pressedAt) {
+      if (this.swing && !this.swing.provisional && t >= this.swing.pressedAt) {
         const hit = collideBat(this.swing, t, s.pos, s.vel);
         if (hit) {
           this.onBat(t, hit.vel, hit.faceness, hit.exitSpeed);

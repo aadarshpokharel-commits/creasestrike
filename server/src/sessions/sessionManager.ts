@@ -8,10 +8,13 @@ export interface ManagedSession {
   desktopSocketId: string | null;
   controllerSocketId: string | null;
   controllerReconnectToken: string | null;
+  /** Lets the same game page take its session back after a dropped connection. */
+  desktopToken: string;
   calibrationProfile: CalibrationProfile | null;
   lastHeartbeatDesktop: number;
   lastHeartbeatController: number;
-  lastSwingAt: number;
+  /** The stroke being reported, how many readings of it have come, and when it began. */
+  swing: { id: number; count: number; at: number };
 }
 
 export class SessionManager {
@@ -37,8 +40,19 @@ export class SessionManager {
     return raw.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
   }
 
-  createSession(desktopSocketId: string, requestedId?: string): ManagedSession {
+  createSession(desktopSocketId: string, requestedId?: string, desktopToken?: string): ManagedSession {
     const cleanRequested = requestedId ? this.normalizeId(requestedId) : '';
+    const mine = cleanRequested ? this.getSession(cleanRequested) : undefined;
+    if (mine && desktopToken && mine.desktopToken === desktopToken) {
+      const old = this.socketToSession.get(desktopSocketId);
+      if (old && old.sessionId !== cleanRequested) this.handleDisconnect(desktopSocketId);
+      if (mine.desktopSocketId) this.socketToSession.delete(mine.desktopSocketId);
+      mine.desktopSocketId = desktopSocketId;
+      mine.info.desktopConnected = true;
+      mine.info.expiresAt = Date.now() + this.ttlMs;
+      this.socketToSession.set(desktopSocketId, { sessionId: cleanRequested, role: 'desktop' });
+      return mine;
+    }
     const sessionId =
       cleanRequested.length >= 4 && cleanRequested.length <= 12 && !this.sessions.has(cleanRequested)
         ? cleanRequested
@@ -58,10 +72,12 @@ export class SessionManager {
       desktopSocketId,
       controllerSocketId: null,
       controllerReconnectToken: null,
+      // After a server restart the page brings its old token, so its own phone and tab still match
+      desktopToken: desktopToken && /^[0-9a-f]{32}$/.test(desktopToken) ? desktopToken : crypto.randomBytes(16).toString('hex'),
       calibrationProfile: null,
       lastHeartbeatDesktop: now,
       lastHeartbeatController: 0,
-      lastSwingAt: 0,
+      swing: { id: -1, count: 0, at: 0 },
     };
 
     // Detach any prior session owned by this socket
@@ -120,7 +136,11 @@ export class SessionManager {
     }
 
     const token = isSameToken && reconnectToken ? reconnectToken : crypto.randomBytes(16).toString('hex');
-    const isReconnect = isSameToken || Boolean(raw.controllerReconnectToken);
+    const isReconnect = isSameToken;
+    if (!isReconnect) {
+      raw.calibrationProfile = null;
+      raw.info.controllerCalibrated = false;
+    }
 
     // Clean up old socket mapping if reconnecting on a new socket ID
     if (raw.controllerSocketId && raw.controllerSocketId !== controllerSocketId) {
@@ -178,14 +198,12 @@ export class SessionManager {
     return { session, role: mapping.role };
   }
 
-  canAcceptSwing(sessionId: string, minIntervalMs = 200): boolean {
-    const session = this.getSession(sessionId);
-    if (!session) return false;
-    const now = Date.now();
-    if (now - session.lastSwingAt < minIntervalMs) {
-      return false;
-    }
-    session.lastSwingAt = now;
+  /** One stroke may be reported a few times as it develops, but strokes themselves cannot come in a flood. */
+  canAcceptSwing(session: ManagedSession, id: number | null, now = Date.now()): boolean {
+    const { swing } = session;
+    if (id !== null && id === swing.id) return ++swing.count <= 6;
+    if (now - swing.at < 150) return false;
+    session.swing = { id: id ?? -1, count: 1, at: now };
     return true;
   }
 

@@ -15,7 +15,9 @@ function resolveServerUrl(): string {
 export function getSocket(): TypedClientSocket {
   if (!singletonSocket) {
     singletonSocket = io(resolveServerUrl(), {
-      transports: ['websocket', 'polling'],
+      // Safari may refuse a WebSocket when the certificate is home-made, though it allows ordinary requests.
+      // Starting with those and upgrading works in both cases.
+      transports: ['polling', 'websocket'],
       autoConnect: true,
       reconnection: true,
       reconnectionAttempts: Infinity,

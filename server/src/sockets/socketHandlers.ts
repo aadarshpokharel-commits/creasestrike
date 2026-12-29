@@ -1,69 +1,38 @@
 import type { Server, Socket } from 'socket.io';
-import type {
-  ClientToServerEvents,
-  ServerToClientEvents,
-  SwingDirection,
-  SwingEvent,
-} from '@creasestrike/shared';
-import type { SessionManager } from '../sessions/sessionManager.js';
+import { cleanMotionSettings, type ClientToServerEvents, type ServerToClientEvents } from '@creasestrike/shared';
+import type { ManagedSession, SessionManager } from '../sessions/sessionManager.js';
+import { cleanBatch, cleanPose, cleanProfile, cleanProgress, cleanSwing } from './sanitize.js';
 
 type TypedIO = Server<ClientToServerEvents, ServerToClientEvents>;
 type TypedSocket = Socket<ClientToServerEvents, ServerToClientEvents>;
 
-const VALID_DIRECTIONS = new Set<SwingDirection>([
-  'straight',
-  'left',
-  'right',
-  'up',
-  'down',
-  'pull',
-  'cut',
-  'late_cut',
-]);
-
-function isFiniteNumber(v: unknown): v is number {
-  return typeof v === 'number' && Number.isFinite(v);
-}
-
-function sanitizeSwingEvent(raw: SwingEvent): SwingEvent | null {
-  if (!raw || typeof raw.sessionId !== 'string') return null;
-  if (!isFiniteNumber(raw.intensity) || !isFiniteNumber(raw.angleDeg) || !isFiniteNumber(raw.elevationDeg)) {
-    return null;
-  }
-  const intensity = Math.max(0, Math.min(1, raw.intensity));
-  if (intensity < 0.08) return null;
-
-  const angleDeg = Math.max(-80, Math.min(80, raw.angleDeg));
-  const elevationDeg = Math.max(-30, Math.min(65, raw.elevationDeg));
-  const swingSpeed = isFiniteNumber(raw.swingSpeed) ? Math.max(1, Math.min(50, raw.swingSpeed)) : 18;
-  const durationMs = isFiniteNumber(raw.durationMs) ? Math.max(40, Math.min(1500, raw.durationMs)) : 220;
-  const direction: SwingDirection = VALID_DIRECTIONS.has(raw.direction) ? raw.direction : 'straight';
-  const source =
-    raw.source === 'motion' || raw.source === 'touch' || raw.source === 'mouse' || raw.source === 'keyboard'
-      ? raw.source
-      : 'motion';
-
-  return {
-    sessionId: raw.sessionId.trim().toUpperCase(),
-    intensity,
-    direction,
-    angleDeg,
-    elevationDeg,
-    swingSpeed,
-    durationMs,
-    timestamp: isFiniteNumber(raw.timestamp) ? raw.timestamp : Date.now(),
-    source,
-    clientBallElapsedMs: isFiniteNumber(raw.clientBallElapsedMs) ? raw.clientBallElapsedMs : undefined,
-  };
-}
-
 export function registerSocketHandlers(io: TypedIO, sessions: SessionManager): void {
   io.on('connection', (socket: TypedSocket) => {
+    /** The session this socket is the phone of. */
+    const asPhone = (id: unknown): ManagedSession | null => {
+      const session = typeof id === 'string' ? sessions.getSession(id) : undefined;
+      return session && session.controllerSocketId === socket.id ? session : null;
+    };
+    const asGame = (id: unknown): ManagedSession | null => {
+      const session = typeof id === 'string' ? sessions.getSession(id) : undefined;
+      return session && session.desktopSocketId === socket.id ? session : null;
+    };
+
+    socket.on('time-sync', (ack) => {
+      if (typeof ack === 'function') ack(Date.now());
+    });
+
     socket.on('create-session', (payload, ack) => {
       try {
-        const managed = sessions.createSession(socket.id, payload?.sessionId);
-        socket.join(managed.info.sessionId);
-        ack?.({ ok: true, session: managed.info });
+        const managed = sessions.createSession(
+          socket.id,
+          typeof payload?.sessionId === 'string' ? payload.sessionId : undefined,
+          typeof payload?.desktopToken === 'string' ? payload.desktopToken : undefined,
+        );
+        const { sessionId } = managed.info;
+        socket.join(sessionId);
+        ack?.({ ok: true, session: managed.info, desktopToken: managed.desktopToken, profile: managed.calibrationProfile });
+        if (managed.controllerSocketId) io.to(managed.controllerSocketId).emit('peer-reconnected', { sessionId, role: 'desktop' });
       } catch (err) {
         ack?.({ ok: false, error: err instanceof Error ? err.message : 'Failed to create session' });
       }
@@ -124,52 +93,89 @@ export function registerSocketHandlers(io: TypedIO, sessions: SessionManager): v
     });
 
     socket.on('settings-sync', (payload) => {
-      const session = sessions.getSession(payload?.sessionId);
-      if (!session || session.desktopSocketId !== socket.id) return;
-      if (session.controllerSocketId) {
-        io.to(session.controllerSocketId).emit('settings-sync', payload);
-      }
-    });
-
-    socket.on('calibration-start', (payload) => {
-      const session = sessions.getSession(payload?.sessionId);
-      if (!session) return;
-      io.to(session.info.sessionId).emit('calibration-start', { sessionId: session.info.sessionId });
-    });
-
-    socket.on('calibration-complete', (payload) => {
-      const session = sessions.getSession(payload?.sessionId);
-      if (!session || !payload.profile) return;
-      session.info.controllerCalibrated = true;
-      session.calibrationProfile = payload.profile;
-      io.to(session.info.sessionId).emit('calibration-complete', {
+      const phone = asPhone(payload?.sessionId);
+      const session = phone ?? asGame(payload?.sessionId);
+      const to = phone ? session?.desktopSocketId : session?.controllerSocketId;
+      if (!session || !to) return;
+      io.to(to).emit('settings-sync', {
         sessionId: session.info.sessionId,
-        profile: payload.profile,
+        motion: cleanMotionSettings(payload.motion),
+        handedness: payload.handedness === 'left' ? 'left' : 'right',
       });
     });
 
+    socket.on('calibration-start', (payload) => {
+      const session = asPhone(payload?.sessionId);
+      if (!session) return;
+      session.info.controllerCalibrated = false;
+      io.to(session.info.sessionId).emit('calibration-start', { sessionId: session.info.sessionId });
+    });
+
+    socket.on('calibration-progress', (payload) => {
+      const session = asPhone(payload?.sessionId);
+      const progress = cleanProgress(payload?.progress);
+      if (!session?.desktopSocketId || !progress) return;
+      io.to(session.desktopSocketId).emit('calibration-progress', { sessionId: session.info.sessionId, progress });
+    });
+
+    socket.on('calibration-complete', (payload) => {
+      const session = asPhone(payload?.sessionId);
+      const profile = cleanProfile(payload?.profile);
+      if (!session || !profile) return;
+      session.info.controllerCalibrated = true;
+      session.calibrationProfile = profile;
+      io.to(session.info.sessionId).emit('calibration-complete', { sessionId: session.info.sessionId, profile });
+    });
+
+    socket.on('swing-notice', (payload) => {
+      const session = asPhone(payload?.sessionId);
+      if (session?.desktopSocketId && Number.isInteger(payload.id)) {
+        io.to(session.desktopSocketId).emit('swing-notice', { sessionId: session.info.sessionId, id: payload.id });
+      }
+    });
+
+    socket.on('swing-cancel', (payload) => {
+      const session = asPhone(payload?.sessionId);
+      if (session?.desktopSocketId && Number.isInteger(payload.id)) {
+        io.to(session.desktopSocketId).emit('swing-cancel', { sessionId: session.info.sessionId, id: payload.id });
+      }
+    });
+
+    // Only the newest position matters, so a slow connection may skip some
+    socket.on('bat-pose', (payload) => {
+      const session = asPhone(payload?.sessionId);
+      const p = cleanPose(payload?.p);
+      if (session?.desktopSocketId && p) io.to(session.desktopSocketId).volatile.emit('bat-pose', { sessionId: session.info.sessionId, p });
+    });
+
+    socket.on('motion-debug', (payload) => {
+      const session = asGame(payload?.sessionId);
+      if (session?.controllerSocketId) {
+        io.to(session.controllerSocketId).emit('motion-debug', { sessionId: session.info.sessionId, on: payload.on === true });
+      }
+    });
+
+    socket.on('motion-samples', (payload) => {
+      const session = asPhone(payload?.sessionId);
+      const batch = session && cleanBatch(payload, session.info.sessionId);
+      if (session?.desktopSocketId && batch) io.to(session.desktopSocketId).emit('motion-samples', batch);
+    });
+
     socket.on('swing-detected', (rawEvent) => {
-      const clean = sanitizeSwingEvent(rawEvent);
+      const clean = cleanSwing(rawEvent);
       if (!clean) {
         socket.emit('server-error', { message: 'Ignored malformed swing event.', code: 'BAD_SWING' });
         return;
       }
+      if (clean === 'stale') return;
       const session = sessions.getSession(clean.sessionId);
       if (!session) {
         socket.emit('session-expired', { sessionId: clean.sessionId });
         return;
       }
-      // Enforce controller ownership (when coming from non-desktop socket)
-      if (session.controllerSocketId !== socket.id && session.desktopSocketId !== socket.id) {
-        return;
-      }
-      // Rate limit excessive swing spam
-      if (!sessions.canAcceptSwing(clean.sessionId, 200)) {
-        return;
-      }
-      if (session.desktopSocketId) {
-        io.to(session.desktopSocketId).emit('swing-detected', clean);
-      }
+      if (session.controllerSocketId !== socket.id || !session.desktopSocketId) return;
+      if (!sessions.canAcceptSwing(session, clean.motion?.id ?? null)) return;
+      io.to(session.desktopSocketId).emit('swing-detected', clean);
     });
 
     socket.on('ball-delivered', (payload) => {

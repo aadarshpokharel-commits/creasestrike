@@ -1,3 +1,5 @@
+import type { MotionSettings, MotionSwing } from '../motion/motion.js';
+
 export type GameMode = 'quick' | 'practice' | 'six_ball' | 'tournament';
 
 export type GamePhase =
@@ -36,6 +38,8 @@ export type ShotType =
   | 'late_cut'
   | 'defensive'
   | 'lofted_shot'
+  | 'square_cut'
+  | 'sweep_shot'
   | 'miss'
   | 'none';
 
@@ -101,7 +105,8 @@ export interface SwingEvent {
   durationMs: number;
   timestamp: number;
   source: InputSource;
-  clientBallElapsedMs?: number;
+  /** Present when a phone was swung like a bat. */
+  motion?: MotionSwing;
 }
 
 export interface BallOutcome {
@@ -143,17 +148,6 @@ export interface BallOutcome {
   launchElevationDeg: number;
   inputSource: InputSource;
   timestamp: number;
-}
-
-export interface CalibrationProfile {
-  neutralAlpha: number;
-  neutralBeta: number;
-  neutralGamma: number;
-  baselineNoise: number;
-  accelThreshold: number;
-  gyroThreshold: number;
-  testSwingPeak: number;
-  calibratedAt: number;
 }
 
 export interface BatteryInfo {
@@ -240,7 +234,7 @@ export interface GameSettings {
   graphicsQuality: GraphicsQuality;
   lightingPreset: LightingPreset;
   cameraSensitivity: number; // 0.3..1.6
-  motionSensitivity: number; // 0.5..1.8
+  motion: MotionSettings;
   controlPreference: ControlPreference;
   difficulty: 'easy' | 'medium' | 'hard';
   practiceSpeedKmh: number;

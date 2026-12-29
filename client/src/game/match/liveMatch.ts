@@ -25,6 +25,8 @@ export const liveMatch = {
   watchingUmpire: false,
   /** The view has drawn in on the fielding, far too close for the bat to be in it. */
   drawnIn: false,
+  /** The paired phone's bat: blade and face directions as the player sees them, and when they arrived. */
+  phoneBat: null as { p: number[]; at: number } | null,
   /** Skips the wait before the next ball. */
   bowlNow: false,
 };
@@ -33,6 +35,12 @@ export const liveMatch = {
 export function toSimSwing(event: SwingEvent, side: 1 | -1): SwingEvent {
   if (side === 1 || event.source === 'keyboard' || event.source === 'mouse') return event;
   const angleDeg = -event.angleDeg;
+  if (event.motion) {
+    // The phone already named the shot for the player's own hand; only the directions are mirrored
+    const m = event.motion;
+    const direction = event.direction === 'left' ? 'right' : event.direction === 'right' ? 'left' : event.direction;
+    return { ...event, angleDeg, direction, motion: { ...m, pathYawDeg: -m.pathYawDeg, faceOpenDeg: -m.faceOpenDeg } };
+  }
   if (event.direction === 'down' || event.direction === 'up' || event.direction === 'straight') return { ...event, angleDeg };
   const direction = angleDeg <= -30 ? 'pull' : angleDeg < 0 ? 'left' : angleDeg >= 30 ? 'cut' : 'right';
   return { ...event, angleDeg, direction };

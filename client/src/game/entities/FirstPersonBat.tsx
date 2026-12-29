@@ -40,7 +40,11 @@ const FINISH: Record<StrokeKind, Pose> = {
   pull: { hands: [-0.3, -0.16, -0.58], toe: [-0.72, 0.62, 0.3], back: [0.5, 0.2, 0.84] },
   cut: { hands: [0.24, -0.14, -0.6], toe: [0.7, 0.68, 0.2], back: [-0.5, 0.2, 0.84] },
   block: { hands: [0.06, -0.2, -0.66], toe: [0.05, -0.97, -0.2], back: [0, -0.2, 0.98] },
+  sweep: { hands: [-0.28, -0.26, -0.58], toe: [-0.8, 0.42, 0.3], back: [0.5, 0.3, 0.8] },
 };
+
+/** Positions from the phone older than this mean it has stopped sending, ms. */
+const PHONE_FRESH = 900;
 
 /** A practice swish in the run-up has no ball to meet, so these are only poses for the player to see. */
 function swishPose({ direction, angleDeg, elevationDeg, intensity }: SwingEvent): Pose {
@@ -95,11 +99,13 @@ export function FirstPersonBat() {
     }),
     [],
   );
+  /** The phone's bat, eased between the thirty positions a second it sends. */
+  const phone = useMemo(() => ({ q: new THREE.Quaternion(), pos: new THREE.Vector3(), target: new THREE.Quaternion(), to: new THREE.Vector3(), t: new THREE.Vector3(), on: 0 }), []);
   const forward = useMemo(() => new THREE.Vector3(0, 0, 1), []);
 
   useEffect(() => () => void (liveRigState.batSwingActive = false), []);
 
-  useFrame((state) => {
+  useFrame((state, delta) => {
     const root = rootRef.current;
     const bat = batRef.current;
     if (!root || !bat) return;
@@ -130,12 +136,36 @@ export function FirstPersonBat() {
       bat.quaternion.premultiply(v.q.setFromAxisAngle(v.d.set(1, 0, 0), lift * 0.07));
     }
 
+    // A paired phone holds the bat: show it where the player is really holding it
+    const sent = liveMatch.phoneBat;
+    const fresh = sent !== null && performance.now() - sent.at < PHONE_FRESH;
+    if (sent && (fresh || phone.on > 0)) {
+      const [tx, ty, tz, fx, fy, fz] = sent.p;
+      // Seen from the eyes, a bat held right back would fill the view, so its backward lean is drawn in
+      phone.t.set(tx, ty, tz > 0 ? tz * 0.4 : tz).normalize();
+      v.y.copy(phone.t).negate();
+      v.z.set(-fx, -fy, -fz);
+      v.z.addScaledVector(v.y, -v.z.dot(v.y)).normalize();
+      v.x.crossVectors(v.y, v.z);
+      phone.target.setFromRotationMatrix(v.m.makeBasis(v.x, v.y, v.z));
+      phone.to.set(0.14 * sign + phone.t.x * 0.1, -0.32 + 0.07 * phone.t.y, -0.64 + Math.min(0, phone.t.z) * 0.08).addScaledVector(v.y, -GRIP_Y * REST_SCALE);
+      const ease = phone.on === 0 ? 1 : 1 - Math.exp(-delta / 0.022);
+      phone.q.slerp(phone.target, ease);
+      phone.pos.lerp(phone.to, ease);
+      phone.on = THREE.MathUtils.clamp(phone.on + (fresh ? delta : -delta) / 0.25, 0.001, 1);
+      if (!fresh && phone.on <= 0.001) phone.on = 0;
+      // One hanging straight down would be out of sight, so the ready position stands in until it is lifted
+      const seen = phone.on * (1 - 0.88 * THREE.MathUtils.smoothstep(-v.near.set(0, -1, 0).applyQuaternion(phone.q).y, 0.72, 0.96));
+      bat.position.lerp(phone.pos, seen);
+      bat.quaternion.slerp(phone.q, seen);
+    }
+
     let swingActive = false;
     let swingProg = 0;
     let scale = REST_SCALE;
     const plan = liveMatch.ball?.swing ?? null;
 
-    if (activeSwing && !plan) {
+    if (activeSwing && !plan && !fresh) {
       const p = (performance.now() - activeSwing.triggeredAt) / 620;
       if (p < 1) {
         const w = THREE.MathUtils.smoothstep(p, 0, 0.3) * (1 - THREE.MathUtils.smoothstep(p, 0.5, 1));
@@ -149,12 +179,13 @@ export function FirstPersonBat() {
 
     if (plan && liveMatch.ball) {
       const now = liveMatch.ball.time;
+      // A phone's bat is already on its way, so it needs less time to join the line of the ball
       const into = THREE.MathUtils.smoothstep(now, plan.pressedAt, Math.max(plan.pressedAt + 0.02, plan.hitAt - 0.035));
       // The ball has left the bat well before this lets go of the simulated position
       const outOf = THREE.MathUtils.smoothstep(now, plan.hitAt + 0.06, plan.hitAt + 0.24);
       const w = into * (1 - outOf);
       const finish = outOf * (1 - THREE.MathUtils.smoothstep(now, plan.hitAt + 0.5, plan.hitAt + 1.05));
-      if (finish > 0 || outOf > 0) {
+      if (!fresh && (finish > 0 || outOf > 0)) {
         setPose(FINISH[plan.kind], v.swish, v.swishPos);
         const held = outOf < 1 ? 1 : finish;
         bat.position.lerp(v.swishPos, held);

@@ -1,3 +1,4 @@
+import { MOTION_PRESETS } from '../motion/motion.js';
 import type { DeliveryType, GameMode, ShotType, TournamentFixture } from '../types/game.js';
 
 export const PITCH = {
@@ -255,6 +256,8 @@ export const SHOT_LABELS: Record<ShotType, string> = {
   late_cut: 'Late Cut',
   defensive: 'Defensive Block',
   lofted_shot: 'Lofted Drive',
+  square_cut: 'Square Cut',
+  sweep_shot: 'Sweep Shot',
   miss: 'Swing & Miss',
   none: 'No Shot',
 };
@@ -266,7 +269,7 @@ export const DEFAULT_SETTINGS = {
   graphicsQuality: 'high' as const,
   lightingPreset: 'day' as const,
   cameraSensitivity: 1.0,
-  motionSensitivity: 1.0,
+  motion: MOTION_PRESETS.normal,
   controlPreference: 'auto' as const,
   difficulty: 'easy' as const,
   practiceSpeedKmh: 110,

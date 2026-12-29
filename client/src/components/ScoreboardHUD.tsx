@@ -183,7 +183,7 @@ export function ScoreboardHUD({
         {phase === 'ready' && (
           <div className="pointer-events-auto flex flex-col items-center gap-2 animate-pop-in">
             <div className="rounded-full border border-white/20 bg-slate-950/65 px-4 py-1 text-xs font-bold uppercase tracking-widest text-emerald-300 backdrop-blur-md">
-              {score.balls === 0 ? 'Face the Bowler — Swing with Space / W / A / D' : 'Next Delivery Incoming'}
+              {score.balls === 0 ? (session?.controllerReady ? 'Face the bowler and swing your phone' : 'Face the Bowler — Swing with Space / W / A / D') : 'Next Delivery Incoming'}
             </div>
             <button
               type="button"

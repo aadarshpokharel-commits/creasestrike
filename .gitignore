@@ -9,4 +9,5 @@ coverage/
 playwright-report/
 test-results/
 server/data/leaderboard.json
+server/.cert/
 __pycache__/

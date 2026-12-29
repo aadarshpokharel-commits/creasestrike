@@ -4,21 +4,14 @@ import type { ControlPreference, GraphicsQuality, LightingPreset } from '@crease
 import { ModalDialog } from './ModalDialog';
 import { useGameStore } from '../stores/gameStore';
 import { audioEngine } from '../services/audioEngine';
-import { getSocket } from '../services/socketClient';
+import { syncPhoneSettings } from '../services/phoneSettings';
+import { ControllerSettings } from '../controller/ui/ControllerSettings';
 
 export function SettingsPanel({ open, onClose }: { open: boolean; onClose: () => void }) {
   const settings = useGameStore((s) => s.settings);
-  const session = useGameStore((s) => s.session);
+  const setActiveModal = useGameStore((s) => s.setActiveModal);
   const updateSettings = useGameStore((s) => s.updateSettings);
   const [isFs, setIsFs] = useState(Boolean(document.fullscreenElement));
-
-  const syncPhone = (motionSensitivity: number, handedness: 'right' | 'left') => {
-    const sid = session?.sessionId;
-    const socket = getSocket();
-    if (sid && socket.connected) {
-      socket.emit('settings-sync', { sessionId: sid, motionSensitivity, handedness });
-    }
-  };
 
   const toggleFullscreen = async () => {
     try {
@@ -136,7 +129,7 @@ export function SettingsPanel({ open, onClose }: { open: boolean; onClose: () =>
           </div>
         </div>
 
-        {/* Camera & Motion Sensitivity */}
+        {/* Camera & Controls */}
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
             <div className="mb-1 flex justify-between text-xs font-semibold">
@@ -153,29 +146,6 @@ export function SettingsPanel({ open, onClose }: { open: boolean; onClose: () =>
               className="h-2 w-full accent-amber-400"
             />
           </div>
-          <div>
-            <div className="mb-1 flex justify-between text-xs font-semibold">
-              <span className="text-slate-200">Motion Bat Sensitivity</span>
-              <span className="font-mono text-emerald-300">{settings.motionSensitivity.toFixed(1)}×</span>
-            </div>
-            <input
-              type="range"
-              min={0.5}
-              max={1.8}
-              step={0.1}
-              value={settings.motionSensitivity}
-              onChange={(e) => {
-                const ms = Number(e.target.value);
-                updateSettings({ motionSensitivity: ms });
-                syncPhone(ms, settings.handedness);
-              }}
-              className="h-2 w-full accent-emerald-400"
-            />
-          </div>
-        </div>
-
-        {/* Control Selection & Stance */}
-        <div className="grid gap-4 sm:grid-cols-2">
           <div>
             <div className="mb-1.5 font-semibold text-white">Control Selection</div>
             <div className="grid grid-cols-3 gap-1.5">
@@ -195,28 +165,24 @@ export function SettingsPanel({ open, onClose }: { open: boolean; onClose: () =>
               ))}
             </div>
           </div>
-          <div>
-            <div className="mb-1.5 font-semibold text-white">Batting Stance</div>
-            <div className="grid grid-cols-2 gap-1.5">
-              {(['right', 'left'] as const).map((h) => (
-                <button
-                  key={h}
-                  type="button"
-                  onClick={() => {
-                    updateSettings({ handedness: h });
-                    syncPhone(settings.motionSensitivity, h);
-                  }}
-                  className={`rounded-xl border px-2 py-2 text-[11px] font-bold uppercase transition ${
-                    settings.handedness === h
-                      ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
-                      : 'border-white/10 bg-white/5 text-slate-300'
-                  }`}
-                >
-                  {h}-Handed
-                </button>
-              ))}
-            </div>
+        </div>
+
+        {/* Phone bat */}
+        <div className="border-t border-white/10 pt-4">
+          <div className="mb-2 flex items-center justify-between">
+            <span className="font-semibold text-white">Phone Bat</span>
+            <button type="button" onClick={() => setActiveModal('motion')} className="text-xs font-semibold text-emerald-300 underline-offset-2 hover:underline">
+              Motion dashboard (F8)
+            </button>
           </div>
+          <ControllerSettings
+            motion={settings.motion}
+            hand={settings.handedness}
+            onChange={(motion, handedness) => {
+              updateSettings({ motion, handedness });
+              syncPhoneSettings();
+            }}
+          />
         </div>
 
         {/* Toggles + Fullscreen */}

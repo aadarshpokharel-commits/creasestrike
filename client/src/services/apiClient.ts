@@ -7,6 +7,8 @@ export interface NetworkInfoResponse {
   publicUrl: string | null;
   serverPort: number;
   clientDevPort: number;
+  /** Where phones can reach the game over HTTPS, or null if that could not be opened. */
+  securePort: number | null;
 }
 
 export async function fetchNetworkInfo(): Promise<NetworkInfoResponse | null> {
@@ -19,28 +21,25 @@ export async function fetchNetworkInfo(): Promise<NetworkInfoResponse | null> {
   }
 }
 
-export async function buildControllerUrl(sessionId: string): Promise<string> {
-  const overrideBase = import.meta.env.VITE_CONTROLLER_BASE_URL as string | undefined;
-  if (overrideBase && overrideBase.trim()) {
-    return `${overrideBase.trim().replace(/\/+$/, '')}/controller?session=${encodeURIComponent(sessionId)}`;
-  }
+export interface ControllerAddress { url: string; /** Motion sensors only work when true. */ secure: boolean; addresses: string[]; address: string }
 
-  const origin = window.location.origin;
-  const hostname = window.location.hostname;
-  const port = window.location.port;
-
-  if (hostname === 'localhost' || hostname === '127.0.0.1') {
-    const net = await fetchNetworkInfo();
-    if (net?.publicUrl) {
-      return `${net.publicUrl.replace(/\/+$/, '')}/controller?session=${encodeURIComponent(sessionId)}`;
-    }
-    if (net?.primaryIp && net.primaryIp !== 'localhost') {
-      const portPart = port ? `:${port}` : '';
-      return `${window.location.protocol}//${net.primaryIp}${portPart}/controller?session=${encodeURIComponent(sessionId)}`;
-    }
-  }
-
-  return `${origin}/controller?session=${encodeURIComponent(sessionId)}`;
+/** Where the phone should go. Phones share their motion sensors only with HTTPS pages. */
+export async function findController(sessionId: string, preferred?: string): Promise<ControllerAddress> {
+  const page = `/controller?session=${encodeURIComponent(sessionId)}`;
+  const fixed = (base: string): ControllerAddress => ({ url: base.trim().replace(/\/+$/, '') + page, secure: /^https:/i.test(base.trim()), addresses: [], address: '' });
+  const override = import.meta.env.VITE_CONTROLLER_BASE_URL as string | undefined;
+  if (override?.trim()) return fixed(override);
+  const { origin, hostname, protocol, port } = window.location;
+  const net = await fetchNetworkInfo();
+  if (net?.publicUrl) return fixed(net.publicUrl);
+  const here = hostname === 'localhost' || hostname === '127.0.0.1';
+  const lan = net?.lanIps ?? [];
+  const address = preferred && lan.includes(preferred) ? preferred : here ? lan[0] : hostname;
+  if (!address) return fixed(origin);
+  const addresses = here || lan.includes(hostname) ? lan : [];
+  if (protocol === 'https:' && !here) return { url: origin + page, secure: true, addresses: [], address };
+  if (net?.securePort) return { url: `https://${address}:${net.securePort}${page}`, secure: true, addresses, address };
+  return { url: `${protocol}//${address}${port ? `:${port}` : ''}${page}`, secure: false, addresses, address };
 }
 
 export async function fetchLeaderboardData(

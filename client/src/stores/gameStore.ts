@@ -4,11 +4,13 @@ import {
   GAME_MODES,
   TOURNAMENT_FIXTURES,
   applyOutcomeToScore,
+  cleanMotionSettings,
   createInitialScore,
   isInningsOver,
   type BallOutcome,
   type BatteryInfo,
   type CalibrationProfile,
+  type CalibrationProgress,
   type ConnectionStatus,
   type DeliverySpec,
   type GameMode,
@@ -28,7 +30,8 @@ function loadSettings(): GameSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) return { ...DEFAULT_SETTINGS };
-    return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+    const saved = { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+    return { ...saved, motion: cleanMotionSettings(saved.motion) };
   } catch {
     return { ...DEFAULT_SETTINGS };
   }
@@ -58,7 +61,7 @@ function loadTournament(): TournamentFixture[] {
   }
 }
 
-export type ActiveModal = 'none' | 'connection' | 'settings' | 'howto' | 'leaderboard' | 'tournament';
+export type ActiveModal = 'none' | 'connection' | 'settings' | 'howto' | 'leaderboard' | 'tournament' | 'motion';
 
 export interface ActiveSwingState {
   id: number;
@@ -94,6 +97,7 @@ interface GameStore {
   controllerSensorMode: 'motion' | 'touch' | null;
   controllerBattery: BatteryInfo | null;
   calibrationProfile: CalibrationProfile | null;
+  calibrationProgress: CalibrationProgress | null;
 
   // Active delivery & animation triggers
   currentDelivery: DeliverySpec | null;
@@ -121,6 +125,7 @@ interface GameStore {
   setControllerSensorMode: (mode: 'motion' | 'touch' | null) => void;
   setControllerBattery: (battery: BatteryInfo | null) => void;
   setCalibrationProfile: (profile: CalibrationProfile | null) => void;
+  setCalibrationProgress: (progress: CalibrationProgress | null) => void;
 
   startRunup: () => void;
   releaseDelivery: (delivery: DeliverySpec) => void;
@@ -153,6 +158,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
   controllerSensorMode: null,
   controllerBattery: null,
   calibrationProfile: null,
+  calibrationProgress: null,
 
   currentDelivery: null,
   liveRuns: 0,
@@ -248,6 +254,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
   setControllerSensorMode: (controllerSensorMode) => set({ controllerSensorMode }),
   setControllerBattery: (controllerBattery) => set({ controllerBattery }),
   setCalibrationProfile: (calibrationProfile) => set({ calibrationProfile }),
+  setCalibrationProgress: (calibrationProgress) => set({ calibrationProgress }),
 
   startRunup: () =>
     set({

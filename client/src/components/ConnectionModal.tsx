@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import { ModalDialog } from './ModalDialog';
 import { useGameStore } from '../stores/gameStore';
-import { buildControllerUrl } from '../services/apiClient';
+import { findController, type ControllerAddress } from '../services/apiClient';
 
 interface ConnectionModalProps {
   open: boolean;
@@ -33,15 +33,19 @@ export function ConnectionModal({
   const controllerBattery = useGameStore((s) => s.controllerBattery);
 
   const [qrDataUrl, setQrDataUrl] = useState('');
-  const [controllerUrl, setControllerUrl] = useState('');
+  const calibration = useGameStore((s) => s.calibrationProgress);
+  const [where, setWhere] = useState<ControllerAddress | null>(null);
+  const [address, setAddress] = useState<string>();
+  const controllerUrl = where?.url ?? '';
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     if (!open || !session?.sessionId) return;
     let active = true;
-    buildControllerUrl(session.sessionId).then(async (url) => {
+    findController(session.sessionId, address).then(async (found) => {
       if (!active) return;
-      setControllerUrl(url);
+      setWhere(found);
+      const { url } = found;
       try {
         const dataUrl = await QRCode.toDataURL(url, {
           width: 240,
@@ -56,7 +60,7 @@ export function ConnectionModal({
     return () => {
       active = false;
     };
-  }, [open, session?.sessionId]);
+  }, [open, session?.sessionId, address]);
 
   const handleCopy = async () => {
     if (!controllerUrl) return;
@@ -80,7 +84,7 @@ export function ConnectionModal({
       subtitle="Scan with your smartphone camera on the same Wi-Fi network."
       maxWidth="max-w-xl"
     >
-      <div className="grid gap-5 sm:grid-cols-[220px,1fr]">
+      <div className="grid gap-5 sm:grid-cols-[220px,minmax(0,1fr)]">
         <div className="flex flex-col items-center justify-center rounded-2xl border border-white/10 bg-slate-950/60 p-4">
           {qrDataUrl ? (
             <img
@@ -102,7 +106,7 @@ export function ConnectionModal({
           </div>
         </div>
 
-        <div className="flex flex-col justify-between gap-4">
+        <div className="flex min-w-0 flex-col justify-between gap-4">
           <div className="space-y-3">
             <div
               className={`flex items-center gap-2.5 rounded-xl border px-3.5 py-2.5 text-sm font-semibold ${
@@ -128,7 +132,9 @@ export function ConnectionModal({
                 {phoneReady
                   ? `Ready! (${controllerSensorMode === 'touch' ? 'Swipe Pad' : 'Motion Bat'})`
                   : phoneConnected
-                    ? `${session?.controllerDeviceLabel || 'Phone'} connected — calibrating…`
+                    ? calibration
+                      ? `${calibration.message}${calibration.step === 'swings' ? ` (${calibration.swings} of 3)` : ''}`
+                      : `${session?.controllerDeviceLabel || 'Phone'} connected. Tap “Use as a bat” on it`
                     : connectionStatus === 'disconnected'
                       ? 'Server unreachable — check backend'
                       : connectionStatus === 'session_expired'
@@ -149,10 +155,30 @@ export function ConnectionModal({
             )}
 
             <ol className="space-y-1.5 text-xs leading-relaxed text-slate-300">
-              <li>1. Scan the QR code with iPhone or Android camera.</li>
-              <li>2. Grant motion sensor permissions (HTTPS) or use Swipe Pad on local HTTP.</li>
-              <li>3. Calibrate your stance and tap Start Playing!</li>
+              <li>1. Put the phone on the same Wi-Fi and scan the code with its camera.</li>
+              {where?.secure ? (
+                <li>2. The first time, the phone warns that the connection is not private. That is this computer’s own certificate: choose Advanced (or Show Details), then continue.</li>
+              ) : (
+                <li>2. This address is not HTTPS, so phones will only offer the swipe pad, not motion.</li>
+              )}
+              <li>3. Tap “Use as a bat”, allow motion, and follow the steps.</li>
+              <li>Page not loading? Allow Node.js through Windows Firewall on private networks.</li>
             </ol>
+
+            {(where?.addresses.length ?? 0) > 1 && (
+              <label className="flex items-center gap-2 text-xs text-slate-300">
+                This computer’s address
+                <select
+                  value={where!.address}
+                  onChange={(e) => setAddress(e.target.value)}
+                  className="rounded-lg border border-white/15 bg-slate-950 px-2 py-1 font-mono"
+                >
+                  {where!.addresses.map((a) => (
+                    <option key={a}>{a}</option>
+                  ))}
+                </select>
+              </label>
+            )}
 
             {controllerUrl && (
               <div className="flex items-center gap-2 rounded-xl border border-white/10 bg-slate-950/70 px-3 py-2">

@@ -1,747 +1,392 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Battery, Crosshair, Hand, Loader2, Settings, Smartphone, Wifi, WifiOff } from 'lucide-react';
 import {
-  Activity,
-  Battery,
-  Bug,
-  CheckCircle2,
-  Hand,
-  Loader2,
-  RefreshCw,
-  ShieldAlert,
-  Smartphone,
-  Wifi,
-  WifiOff,
-  Zap,
-} from 'lucide-react';
-import {
-  formatOvers,
-  type BallOutcome,
-  type BatteryInfo,
-  type CalibrationProfile,
-  type ConnectionStatus,
-  type ScoreState,
-  type SwingDirection,
-  type SwingEvent,
+  MOTION_PRESETS, cleanMotionSettings, formatOvers,
+  type BallOutcome, type BatteryInfo, type CalibrationProgress, type ConnectionStatus, type MotionSettings, type ScoreState, type SwingDirection,
 } from '@creasestrike/shared';
-import { getSocket } from '../services/socketClient';
-import {
-  MotionSensorService,
-  type MotionSample,
-  type SensorPermissionState,
-} from '../controller/sensors/motionSensor';
-import {
-  computeCalibrationProfile,
-  defaultCalibrationProfile,
-} from '../controller/calibration/calibrator';
-import { SwingDetector } from '../controller/swingDetection/swingDetector';
+import { MotionPipeline, type RecognisedSwing } from '../controller/MotionPipeline';
+import { MotionCalibrationEngine, PRACTICE_SWINGS, isProfile, type CalibrationResult } from '../controller/calibration/MotionCalibrationEngine';
+import { MobileControllerSocket } from '../controller/net/MobileControllerSocket';
+import { MobileSensorManager, isAppleTouch, type SensorAccess } from '../controller/sensors/MobileSensorManager';
+import { powerLevel } from '../controller/swing/SwingPowerCalculator';
+import type { RawSample } from '../controller/types';
+import { ControllerSettings, shotName } from '../controller/ui/ControllerSettings';
 
-type CalibrationStep = 'idle' | 'hold' | 'test_swing' | 'done';
+type HandSide = 'right' | 'left';
+type Screen = 'setup' | 'calibrate' | 'play' | 'settings';
+interface BatteryManagerLike { level: number; charging: boolean; addEventListener(ev: string, fn: () => void): void; removeEventListener(ev: string, fn: () => void): void }
 
-interface NavigatorWithBattery extends Navigator {
-  getBattery?: () => Promise<{
-    level: number;
-    charging: boolean;
-    addEventListener?: (ev: string, fn: () => void) => void;
-  }>;
+const PROFILE_KEY = 'creasestrike.motion.profile';
+const buzz = (pattern: number | number[]) => { try { navigator.vibrate?.(pattern); } catch { /* iPhones cannot */ } };
+
+function savedProfile(hand: HandSide) {
+  try {
+    const p: unknown = JSON.parse(sessionStorage.getItem(PROFILE_KEY) ?? 'null');
+    return isProfile(p) && p.handedness === hand ? p : null;
+  } catch { return null; }
 }
 
+/** The phone as a bat. Everything here is about talking to the player; reading the movement is MotionPipeline's job. */
 export function MobileControllerPage() {
-  const params = new URLSearchParams(window.location.search);
-  const initialSessionId = (params.get('session') || '').toUpperCase().trim();
-
-  const [sessionIdInput, setSessionIdInput] = useState(initialSessionId);
-  const [activeSessionId, setActiveSessionId] = useState(initialSessionId);
-  const [connStatus, setConnStatus] = useState<ConnectionStatus>('idle');
-  const [connError, setConnError] = useState('');
-
-  const [sensorState, setSensorState] = useState<SensorPermissionState>('unknown');
-  const [controlMode, setControlMode] = useState<'motion' | 'touch'>('motion');
-  const [isPlaying, setIsPlaying] = useState(false);
-  const [showDebug, setShowDebug] = useState(false);
-  const [motionSensitivity, setMotionSensitivity] = useState(1.0);
+  const [code, setCode] = useState(() => (new URLSearchParams(window.location.search).get('session') ?? '').toUpperCase().trim());
+  const [status, setStatus] = useState<ConnectionStatus>('idle');
+  const [statusText, setStatusText] = useState('');
+  const [screen, setScreen] = useState<Screen>('setup');
+  const [access, setAccess] = useState<SensorAccess>(() => MobileSensorManager.support());
+  const [mode, setMode] = useState<'motion' | 'touch'>('motion');
+  const [progress, setProgress] = useState<CalibrationProgress | null>(null);
+  const [calibrated, setCalibrated] = useState(false);
+  const [motion, setMotion] = useState<MotionSettings>(MOTION_PRESETS.normal);
+  const [hand, setHand] = useState<HandSide>('right');
   const [battery, setBattery] = useState<BatteryInfo | null>(null);
-
-  const [calStep, setCalStep] = useState<CalibrationStep>('idle');
-  const [profile, setProfile] = useState<CalibrationProfile | null>(null);
-  const [liveSample, setLiveSample] = useState<MotionSample | null>(null);
-  const [hasRealSensorData, setHasRealSensorData] = useState(false);
-
-  const [swingLog, setSwingLog] = useState<SwingEvent[]>([]);
-  const [lastSwing, setLastSwing] = useState<SwingEvent | null>(null);
-  const [lastOutcome, setLastOutcome] = useState<BallOutcome | null>(null);
-  const [ballIncoming, setBallIncoming] = useState(false);
+  const [swing, setSwing] = useState<RecognisedSwing | null>(null);
+  const [ball, setBall] = useState(false);
+  const [outcome, setOutcome] = useState<BallOutcome | null>(null);
   const [score, setScore] = useState<ScoreState | null>(null);
 
-  const sensorRef = useRef<MotionSensorService | null>(null);
-  const detectorRef = useRef<SwingDetector | null>(null);
-  const stopSensorRef = useRef<(() => void) | null>(null);
-  const neutralSamplesRef = useRef<MotionSample[]>([]);
-  const testSwingSamplesRef = useRef<MotionSample[]>([]);
-  const touchStartRef = useRef<{ x: number; y: number; ts: number } | null>(null);
-  const calStepRef = useRef<CalibrationStep>('idle');
-  const isPlayingRef = useRef(false);
-  const activeSessionIdRef = useRef(initialSessionId);
-  const batteryRef = useRef<BatteryInfo | null>(null);
+  const link = useRef<MobileControllerSocket | null>(null);
+  const sensors = useRef(new MobileSensorManager());
+  const pipe = useRef<MotionPipeline | null>(null);
+  const calibrator = useRef<MotionCalibrationEngine | null>(null);
+  const latest = useRef<RawSample | null>(null);
+  const wake = useRef<{ release(): Promise<void> } | null>(null);
+  const now = useRef({ motion, hand, screen });
+  now.current = { motion, hand, screen };
 
-  useEffect(() => {
-    calStepRef.current = calStep;
-  }, [calStep]);
-  useEffect(() => {
-    isPlayingRef.current = isPlaying;
-  }, [isPlaying]);
-  useEffect(() => {
-    activeSessionIdRef.current = activeSessionId;
-  }, [activeSessionId]);
-  useEffect(() => {
-    batteryRef.current = battery;
-  }, [battery]);
-
-  // Apply desktop motion sensitivity multiplier dynamically to detector threshold
-  useEffect(() => {
-    if (!profile || !detectorRef.current) return;
-    const adjusted: CalibrationProfile = {
-      ...profile,
-      accelThreshold: Math.max(5.5, profile.accelThreshold / Math.max(0.5, motionSensitivity)),
-      gyroThreshold: Math.max(120, profile.gyroThreshold / Math.max(0.5, motionSensitivity)),
-    };
-    detectorRef.current.setProfile(adjusted);
-  }, [motionSensitivity, profile]);
-
-  const emitSwing = useCallback((event: SwingEvent) => {
-    setLastSwing(event);
-    setSwingLog((prev) => [event, ...prev].slice(0, 6));
+  const keepAwake = useCallback(async () => {
     try {
-      navigator.vibrate?.(event.intensity > 0.7 ? [45, 25, 35] : 30);
-    } catch {
-      // vibrate unsupported on iOS Safari
-    }
-    const socket = getSocket();
-    if (socket.connected) {
-      socket.emit('swing-detected', event);
-    }
+      const lock = (navigator as Navigator & { wakeLock?: { request(t: 'screen'): Promise<{ release(): Promise<void> }> } }).wakeLock;
+      wake.current = (await lock?.request('screen')) ?? null;
+    } catch { /* low battery, or not supported */ }
   }, []);
 
-  const joinSession = useCallback((sid: string) => {
-    const clean = sid.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
-    if (clean.length < 4) {
-      setConnError('Enter a valid 6-character session ID.');
+  const startPipeline = useCallback((profile: CalibrationResult['profile'], warm?: CalibrationResult) => {
+    pipe.current = new MotionPipeline(profile, now.current.motion, {
+      onNotice: (id) => link.current?.notice(id),
+      onCancel: (id) => link.current?.cancel(id),
+      onSwing: (s) => {
+        link.current?.swing(s);
+        if (s.motion.final) { setSwing(s); buzz(25); }
+      },
+    }, warm);
+    setCalibrated(true);
+    link.current?.setProfile(profile);
+  }, []);
+
+  /** Every sensor reading comes through here. The object is reused by the browser side, so it is copied when kept. */
+  const onSample = useCallback((s: RawSample) => {
+    latest.current = s;
+    const { health } = sensors.current;
+    const learning = calibrator.current;
+    if (learning) {
+      learning.feed({ ...s });
+      if (learning.step === 'done' && learning.result) {
+        calibrator.current = null;
+        const { result } = learning;
+        try { sessionStorage.setItem(PROFILE_KEY, JSON.stringify(result.profile)); } catch { /* private browsing */ }
+        startPipeline(result.profile, result);
+        link.current?.setReady('motion');
+        buzz([40, 40, 80]);
+        setScreen('play');
+      }
+      link.current?.raw(s, 'CALIBRATING', health.hz, health.delayMs);
       return;
     }
-    setActiveSessionId(clean);
-    setConnError('');
-    setConnStatus('connecting');
+    const p = pipe.current;
+    if (!p) return;
+    const bat = p.feed(s);
+    if (bat) link.current?.pose(bat);
+    link.current?.raw(s, p.swing.state, health.hz, health.delayMs);
+  }, [startPipeline]);
 
-    const socket = getSocket();
-    const tokenKey = `creasestrike.token.${clean}`;
-    const reconnectToken = sessionStorage.getItem(tokenKey) || undefined;
-    const deviceLabel = /iPhone|iPad|iPod/i.test(navigator.userAgent)
-      ? 'iPhone'
-      : /Android/i.test(navigator.userAgent)
-        ? 'Android Phone'
-        : 'Mobile Browser';
+  const calibrate = useCallback(() => {
+    pipe.current = null;
+    setCalibrated(false);
+    setScreen('calibrate');
+    link.current?.setReady(null);
+    link.current?.calibrationStarted();
+    let step = '';
+    calibrator.current = new MotionCalibrationEngine(now.current.hand, isAppleTouch(), (p) => {
+      if (p.step !== step) { if (step) buzz(60); step = p.step; }
+      setProgress(p);
+      link.current?.calibrationProgress(p);
+    });
+  }, []);
 
-    const doJoin = () => {
-      socket.emit('join-session', { sessionId: clean, deviceLabel, reconnectToken }, (res) => {
-        if (res.ok && res.session) {
-          if (res.reconnectToken) sessionStorage.setItem(tokenKey, res.reconnectToken);
-          setConnStatus('connected');
-          setConnError('');
-          if (batteryRef.current) {
-            socket.emit('controller-status', {
-              sessionId: clean,
-              battery: batteryRef.current,
-              sensorMode: controlMode,
-            });
-          }
-        } else {
-          setConnStatus(res.code === 'EXPIRED' ? 'session_expired' : 'disconnected');
-          setConnError(res.error || 'Could not join session.');
-        }
-      });
-    };
+  const useTouch = () => {
+    sensors.current.stop();
+    calibrator.current = null;
+    pipe.current = null;
+    setMode('touch');
+    setScreen('play');
+    link.current?.setReady('touch');
+    void keepAwake();
+  };
 
-    if (socket.connected) doJoin();
-    else socket.once('connect', doJoin);
-  }, [controlMode]);
+  /** Runs straight from the tap, which iPhones insist on. */
+  const useMotion = async () => {
+    const got = await sensors.current.request();
+    setAccess(got);
+    if (got !== 'granted') return;
+    setMode('motion');
+    void keepAwake();
+    sensors.current.start(onSample, () => {
+      calibrator.current = null;
+      setAccess('silent');
+      setScreen('setup');
+      link.current?.setReady(null);
+    });
+    const saved = savedProfile(now.current.hand);
+    if (saved) {
+      startPipeline(saved);
+      setScreen('play');
+      link.current?.setReady('motion');
+    } else calibrate();
+  };
+
+  const applySettings = useCallback((next: MotionSettings, nextHand: HandSide) => {
+    const changedHand = nextHand !== now.current.hand;
+    setMotion(next);
+    setHand(nextHand);
+    now.current = { ...now.current, motion: next, hand: nextHand };
+    if (changedHand && (pipe.current || calibrator.current)) calibrate(); // the grip and stance are different
+    else pipe.current?.configure(next, nextHand);
+  }, [calibrate]);
 
   useEffect(() => {
-    // Check genuine Battery Status API (only available on supported Chromium/Android browsers)
-    const nav = navigator as NavigatorWithBattery;
-    if (typeof nav.getBattery === 'function') {
-      nav
-        .getBattery()
-        .then((bm) => {
-          const updateBat = () => {
-            const info: BatteryInfo = { level: bm.level, charging: bm.charging };
-            setBattery(info);
-            const sid = activeSessionIdRef.current;
-            const sock = getSocket();
-            if (sid && sock.connected) {
-              sock.emit('controller-status', { sessionId: sid, battery: info });
-            }
-          };
-          updateBat();
-          bm.addEventListener?.('levelchange', updateBat);
-          bm.addEventListener?.('chargingchange', updateBat);
-        })
-        .catch(() => {});
-    }
-
-    const svc = new MotionSensorService();
-    sensorRef.current = svc;
-    const support = svc.checkSupport();
-    setSensorState(support);
-    if (support === 'insecure_context' || support === 'unsupported') {
-      setControlMode('touch');
-    }
-
-    if (initialSessionId) {
-      joinSession(initialSessionId);
-    }
-
-    const socket = getSocket();
-    const onDisconnect = () => setConnStatus('reconnecting');
-    const onConnect = () => {
-      if (activeSessionIdRef.current) joinSession(activeSessionIdRef.current);
-    };
-    const onBallDelivered = () => {
-      setBallIncoming(true);
-      setLastOutcome(null);
-      try {
-        navigator.vibrate?.(20);
-      } catch {
-        // ignore
-      }
-      setTimeout(() => setBallIncoming(false), 1800);
-    };
-    const onShotResult = ({ outcome }: { outcome: BallOutcome }) => {
-      setLastOutcome(outcome);
-      setBallIncoming(false);
-      if (outcome.isSix) navigator.vibrate?.([70, 40, 120]);
-      else if (outcome.isWicket) navigator.vibrate?.([140, 50, 90]);
-    };
-    const onScoreUpdate = ({ score: nextScore }: { score: ScoreState }) => setScore(nextScore);
-    const onSettingsSync = (payload: { motionSensitivity: number }) => {
-      if (typeof payload.motionSensitivity === 'number') {
-        setMotionSensitivity(payload.motionSensitivity);
-      }
-    };
-    const onExpired = () => {
-      setConnStatus('session_expired');
-      setConnError('Session expired. Scan a fresh QR code on the desktop.');
-    };
-
-    socket.on('disconnect', onDisconnect);
-    socket.on('connect', onConnect);
-    socket.on('ball-delivered', onBallDelivered);
-    socket.on('shot-result', onShotResult);
-    socket.on('score-update', onScoreUpdate);
-    socket.on('settings-sync', onSettingsSync);
-    socket.on('session-expired', onExpired);
-
-    const hb = window.setInterval(() => {
-      if (activeSessionIdRef.current && socket.connected) {
-        socket.emit('heartbeat', { sessionId: activeSessionIdRef.current, role: 'controller', ts: Date.now() });
-      }
-    }, 15_000);
-
-    return () => {
-      window.clearInterval(hb);
-      stopSensorRef.current?.();
-      socket.off('disconnect', onDisconnect);
-      socket.off('connect', onConnect);
-      socket.off('ball-delivered', onBallDelivered);
-      socket.off('shot-result', onShotResult);
-      socket.off('score-update', onScoreUpdate);
-      socket.off('settings-sync', onSettingsSync);
-      socket.off('session-expired', onExpired);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const startMotionSensors = async () => {
-    const svc = sensorRef.current;
-    if (!svc) return;
-    const perm = await svc.requestPermission();
-    setSensorState(perm);
-    if (perm !== 'granted') {
-      setControlMode('touch');
-      return;
-    }
-
-    setControlMode('motion');
-    stopSensorRef.current?.();
-
-    const activeProfile = profile ?? defaultCalibrationProfile();
-    detectorRef.current = new SwingDetector({
-      sessionId: activeSessionIdRef.current || 'LOCAL',
-      profile: activeProfile,
-      onSwing: (ev) => {
-        if (isPlayingRef.current || showDebug) emitSwing(ev);
+    let ballTimer = 0;
+    const l = new MobileControllerSocket({
+      onStatus: (s, text) => { setStatus(s); setStatusText(text); },
+      onBall: () => {
+        setBall(true);
+        setOutcome(null);
+        setSwing(null);
+        window.clearTimeout(ballTimer);
+        ballTimer = window.setTimeout(() => setBall(false), 2200);
       },
+      onResult: (o) => { setOutcome(o); setBall(false); if (o.isSix || o.isWicket) buzz([90, 40, 120]); },
+      onScore: setScore,
+      onSettings: (m, h) => applySettings(cleanMotionSettings(m), h),
     });
+    link.current = l;
+    const manager = sensors.current;
+    const first = new URLSearchParams(window.location.search).get('session');
+    if (first) l.connect(first);
 
-    let lastUiUpdate = 0;
-    stopSensorRef.current = svc.start((sample) => {
-      if (sample.accelMagnitude > 0 || sample.gyroMagnitude > 0) {
-        setHasRealSensorData(true);
-      }
-      const now = performance.now();
-      if (now - lastUiUpdate > 80) {
-        lastUiUpdate = now;
-        setLiveSample(sample);
-      }
+    // A phone that was asleep has missed readings, so nothing half-finished may survive
+    const visible = () => { if (document.hidden) pipe.current?.interrupt(); else if (wake.current) void keepAwake(); };
+    document.addEventListener('visibilitychange', visible);
 
-      if (calStepRef.current === 'hold') {
-        neutralSamplesRef.current.push(sample);
-      } else if (calStepRef.current === 'test_swing') {
-        testSwingSamplesRef.current.push(sample);
-      } else if (detectorRef.current) {
-        detectorRef.current.feed(sample);
-      }
-    });
+    let bm: BatteryManagerLike | null = null;
+    const readBattery = () => { if (bm) { const b = { level: bm.level, charging: bm.charging }; setBattery(b); l.setBattery(b); } };
+    (navigator as Navigator & { getBattery?: () => Promise<BatteryManagerLike> }).getBattery?.().then((m) => {
+      bm = m;
+      readBattery();
+      m.addEventListener('levelchange', readBattery);
+      m.addEventListener('chargingchange', readBattery);
+    }).catch(() => {});
+    return () => {
+      window.clearTimeout(ballTimer);
+      document.removeEventListener('visibilitychange', visible);
+      bm?.removeEventListener('levelchange', readBattery);
+      bm?.removeEventListener('chargingchange', readBattery);
+      manager.stop();
+      void wake.current?.release();
+      l.dispose();
+    };
+  }, [applySettings, keepAwake]);
+
+  const connected = status === 'connected';
+  const busy = status === 'connecting' || status === 'reconnecting';
+  const header = (
+    <div className="flex items-center justify-between gap-2 text-xs font-bold">
+      <span className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 ${connected ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-200' : busy ? 'border-amber-400/40 bg-amber-500/15 text-amber-200' : 'border-red-400/40 bg-red-500/15 text-red-200'}`} role="status">
+        {connected ? <Wifi className="h-3.5 w-3.5" /> : busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <WifiOff className="h-3.5 w-3.5" />}
+        {connected ? 'Connected' : busy ? 'Connecting' : 'Not connected'}
+      </span>
+      {score && screen === 'play' && <span className="font-mono text-sm text-white">{score.runs}/{score.wickets} <span className="text-slate-400">({formatOvers(score.balls)})</span></span>}
+      {battery && <span className="flex items-center gap-1 text-slate-300"><Battery className="h-4 w-4" aria-label="Battery" />{Math.round(battery.level * 100)}%</span>}
+    </div>
+  );
+  const page = 'flex h-[100dvh] w-full flex-col gap-3 bg-stadium-night text-white safe-top safe-bottom safe-x select-none';
+  const main = 'w-full rounded-2xl bg-emerald-500 py-4 font-display text-2xl font-extrabold uppercase tracking-wider text-slate-950 active:scale-[0.98] disabled:opacity-40';
+  const minor = 'flex w-full items-center justify-center gap-2 rounded-2xl border border-white/15 bg-white/5 py-3 text-sm font-bold text-slate-100';
+
+  if (screen === 'settings') {
+    return (
+      <div className={`${page} overflow-y-auto`}>
+        {header}
+        <h1 className="font-display text-2xl font-extrabold uppercase">Motion settings</h1>
+        <ControllerSettings motion={motion} hand={hand} onChange={(m, h) => { applySettings(m, h); link.current?.sendSettings(m, h); }} />
+        {mode === 'motion' && calibrated && <Readings sample={latest} sensors={sensors.current} pipe={pipe} />}
+        <div className="mt-auto space-y-2">
+          {mode === 'motion' && <button type="button" className={minor} onClick={calibrate}><Crosshair className="h-4 w-4" />Recalibrate</button>}
+          <button type="button" className={minor} onClick={useTouch}><Hand className="h-4 w-4" />Use the swipe pad instead</button>
+          <button type="button" className={main} onClick={() => setScreen(calibrated || mode === 'touch' ? 'play' : 'setup')}>Done</button>
+        </div>
+      </div>
+    );
+  }
+
+  if (screen === 'calibrate' && progress) {
+    const at = progress.step === 'aim' ? 0 : progress.step === 'stance' ? 1 : 2;
+    return (
+      <div className={page}>
+        {header}
+        <div className="flex gap-1.5" aria-label={`Step ${at + 1} of 3`}>
+          {[0, 1, 2].map((i) => <span key={i} className={`h-1.5 flex-1 rounded-full ${i <= at ? 'bg-emerald-400' : 'bg-white/15'}`} />)}
+        </div>
+        <div className="flex flex-1 flex-col items-center justify-center gap-6 text-center">
+          <Smartphone className="h-28 w-28 text-emerald-400 transition-transform duration-500" strokeWidth={1.2} aria-hidden="true"
+            style={{ transform: at === 0 ? 'perspective(300px) rotateX(62deg)' : at === 1 ? 'rotate(180deg)' : 'rotate(135deg)' }} />
+          <p className="max-w-xs text-xl font-bold leading-snug" role="status">{progress.message}</p>
+          {progress.step === 'failed' ? <button type="button" className={main} onClick={calibrate}>Try again</button>
+            : at === 2 ? <div className="font-display text-6xl font-extrabold text-emerald-300">{progress.swings}/{PRACTICE_SWINGS}</div>
+              : (
+                <div className="h-3 w-56 overflow-hidden rounded-full bg-white/10" role="progressbar" aria-label="Hold steady" aria-valuenow={Math.round(progress.progress * 100)}>
+                  <div className="h-full bg-emerald-400" style={{ width: `${progress.progress * 100}%` }} />
+                </div>
+              )}
+        </div>
+        <p className="text-center text-xs text-slate-400">Hold the phone tightly and keep clear of people, lights and furniture.</p>
+        {at === 2 && progress.step !== 'failed' && <button type="button" className={minor} onClick={() => calibrator.current?.skipSwings()}>Skip the practice swings</button>}
+        <button type="button" className={minor} onClick={useTouch}><Hand className="h-4 w-4" />Use the swipe pad instead</button>
+      </div>
+    );
+  }
+
+  if (screen === 'play') {
+    const colour = !connected ? 'border-red-400 bg-red-500/15' : outcome?.isWicket ? 'border-red-400 bg-red-500/20' : ball ? 'border-amber-300 bg-amber-500/25' : outcome?.isBoundary ? 'border-emerald-300 bg-emerald-500/25' : 'border-white/15 bg-slate-950/60';
+    return (
+      <div className={page}>
+        {header}
+        <SwipePad on={mode === 'touch'} onSwipe={(e) => { if (link.current?.swipe(e)) buzz(30); }} className={`flex flex-1 flex-col items-center justify-center gap-3 rounded-3xl border-4 p-5 text-center ${colour}`}>
+          <div className="font-display text-6xl font-extrabold uppercase leading-none" role="status">
+            {!connected ? 'Wait' : swing && mode === 'motion' ? shotName(swing.motion.shot) : outcome ? outcome.feedback : ball ? 'Ball!' : 'Ready'}
+          </div>
+          <p className="max-w-xs text-base font-semibold text-slate-200">
+            {!connected ? statusText || 'Finding the computer again.'
+              : swing && mode === 'motion' ? outcome ? `${outcome.feedback}. ${outcome.subtext}` : `${powerLevel(swing.power)} swing`
+                : outcome ? outcome.subtext
+                  : mode === 'motion' ? 'Stand side-on, hang the bat down and watch the big screen.' : 'Swipe up to drive, left or right to place it, down to block.'}
+          </p>
+          {swing && mode === 'motion' && (
+            <div className="h-3 w-56 overflow-hidden rounded-full bg-white/10" role="meter" aria-label="Swing power" aria-valuenow={Math.round(swing.power * 100)}>
+              <div className="h-full bg-emerald-400" style={{ width: `${swing.power * 100}%` }} />
+            </div>
+          )}
+        </SwipePad>
+        <div className="grid grid-cols-2 gap-2">
+          {mode === 'motion' ? <HoldButton onHold={calibrate} /> : <button type="button" className={minor} onClick={() => setScreen('setup')}><Smartphone className="h-4 w-4" />Motion bat</button>}
+          <button type="button" className={minor} onClick={() => setScreen('settings')}><Settings className="h-4 w-4" />Settings</button>
+        </div>
+      </div>
+    );
+  }
+
+  const trouble: Partial<Record<SensorAccess, string>> = {
+    insecure: 'This page was opened with http, and phones only share motion sensors with https pages. Scan the code on the computer again, and accept the warning about the certificate.',
+    unsupported: 'This browser has no motion sensors. You can play with the swipe pad.',
+    denied: 'Motion access was refused. On iPhone, close this tab and scan the code again to be asked once more. On Android, allow motion sensors in the site settings.',
+    silent: 'Motion access is on, but the phone is sending no readings. Check that motion sensors are allowed in the browser’s site settings.',
   };
+  return (
+    <div className={`${page} overflow-y-auto`}>
+      {header}
+      <div className="font-display text-3xl font-extrabold uppercase tracking-wider">Crease<span className="text-emerald-400">Strike</span></div>
+      {!connected && (
+        <form className="glass-panel rounded-2xl p-4" onSubmit={(e) => { e.preventDefault(); link.current?.connect(code); }}>
+          <label htmlFor="session-input" className="text-sm font-bold">Code on the computer</label>
+          <div className="mt-2 flex gap-2">
+            <input id="session-input" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} maxLength={8} autoComplete="off" autoCapitalize="characters"
+              className="min-w-0 flex-1 rounded-xl border border-white/15 bg-slate-950 px-3 py-2.5 font-mono text-lg font-bold tracking-widest focus:border-emerald-400 focus:outline-none" />
+            <button type="submit" className="rounded-xl bg-white/15 px-4 text-sm font-bold">Connect</button>
+          </div>
+          {statusText && <p className="mt-2 text-sm font-semibold text-amber-200">{statusText}</p>}
+        </form>
+      )}
+      <div className="flex flex-1 flex-col items-center justify-center gap-4 text-center">
+        <Smartphone className="h-24 w-24 rotate-180 text-emerald-400" strokeWidth={1.2} aria-hidden="true" />
+        <p className="max-w-xs text-lg font-semibold">Your phone is the bat. Setting it up takes about 20 seconds.</p>
+        {trouble[access] && <p className="max-w-sm rounded-xl border border-amber-400/40 bg-amber-500/10 p-3 text-sm text-amber-100" role="alert">{trouble[access]}</p>}
+      </div>
+      <button type="button" className={main} disabled={!connected || access === 'insecure' || access === 'unsupported'} onClick={useMotion}>Use as a bat</button>
+      <button type="button" className={minor} disabled={!connected} onClick={useTouch}><Hand className="h-4 w-4" />Use the swipe pad instead</button>
+    </div>
+  );
+}
 
-  const runCalibration = async () => {
-    if (sensorState !== 'granted' && controlMode === 'motion') {
-      await startMotionSensors();
-    }
-    neutralSamplesRef.current = [];
-    testSwingSamplesRef.current = [];
-    setCalStep('hold');
-    const socket = getSocket();
-    if (activeSessionId && socket.connected) {
-      socket.emit('calibration-start', { sessionId: activeSessionId });
-    }
+/** A tight grip presses the screen by accident, so this only works when held. */
+function HoldButton({ onHold }: { onHold: () => void }) {
+  const [held, setHeld] = useState(false);
+  const timer = useRef(0);
+  const stop = () => { window.clearTimeout(timer.current); setHeld(false); };
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  return (
+    <button type="button" onPointerDown={() => { setHeld(true); timer.current = window.setTimeout(() => { setHeld(false); onHold(); }, 700); }}
+      onPointerUp={stop} onPointerLeave={stop} onPointerCancel={stop} onContextMenu={(e) => e.preventDefault()} onKeyDown={(e) => { if (e.key === 'Enter') onHold(); }}
+      className="relative flex touch-none items-center justify-center gap-2 overflow-hidden rounded-2xl bg-emerald-500 py-3 text-sm font-extrabold text-slate-950">
+      <span className="absolute inset-y-0 left-0 bg-emerald-300" style={{ width: held ? '100%' : 0, transition: held ? 'width 700ms linear' : 'none' }} />
+      <Crosshair className="relative h-4 w-4" /><span className="relative">Hold to recalibrate</span>
+    </button>
+  );
+}
 
-    setTimeout(() => {
-      setCalStep('test_swing');
-      setTimeout(() => {
-        const computed = computeCalibrationProfile(
-          neutralSamplesRef.current,
-          testSwingSamplesRef.current,
-        );
-        setProfile(computed);
-        detectorRef.current?.setProfile({
-          ...computed,
-          accelThreshold: Math.max(5.5, computed.accelThreshold / Math.max(0.5, motionSensitivity)),
-        });
-        setCalStep('done');
-        if (activeSessionId && socket.connected) {
-          socket.emit('calibration-complete', { sessionId: activeSessionId, profile: computed });
-        }
-      }, 2200);
-    }, 1800);
-  };
-
-  const handleStartPlaying = () => {
-    if (!activeSessionId) return;
-    detectorRef.current?.setSessionId(activeSessionId);
-    setIsPlaying(true);
-    const socket = getSocket();
-    if (socket.connected) {
-      socket.emit('controller-ready', {
-        sessionId: activeSessionId,
-        ready: true,
-        sensorMode: controlMode,
-        battery: batteryRef.current,
-      });
-    }
-  };
-
-  const handleTouchStart = (e: React.TouchEvent | React.PointerEvent) => {
-    const pt = 'touches' in e ? e.touches[0] : e;
-    touchStartRef.current = { x: pt.clientX, y: pt.clientY, ts: performance.now() };
-  };
-
-  const handleTouchEnd = (e: React.TouchEvent | React.PointerEvent) => {
-    const start = touchStartRef.current;
-    if (!start || !activeSessionId) return;
-    touchStartRef.current = null;
-    const pt = 'changedTouches' in e ? e.changedTouches[0] : e;
-    const dx = pt.clientX - start.x;
-    const dy = pt.clientY - start.y;
-    const dt = Math.max(40, performance.now() - start.ts);
+function SwipePad({ on, onSwipe, className, children }: {
+  on: boolean; className: string; children: React.ReactNode;
+  onSwipe: (e: { intensity: number; direction: SwingDirection; angleDeg: number; elevationDeg: number; swingSpeed: number; durationMs: number }) => void;
+}) {
+  const start = useRef<{ x: number; y: number; t: number } | null>(null);
+  const end = (e: React.PointerEvent) => {
+    const from = start.current;
+    start.current = null;
+    if (!on || !from) return;
+    const dx = e.clientX - from.x;
+    const dy = e.clientY - from.y;
+    const dt = Math.max(40, performance.now() - from.t);
     const dist = Math.hypot(dx, dy);
-
-    let angleDeg = 0;
-    let elevationDeg = 22;
-    let intensity = 0.85;
+    let [angleDeg, elevationDeg, intensity] = [0, 22, 0.85];
     let direction: SwingDirection = 'straight';
-
     if (dist > 28) {
-      const speedPx = dist / dt;
-      intensity = Math.min(1, Math.max(0.35, speedPx * 0.65));
+      intensity = Math.min(1, Math.max(0.35, (dist / dt) * 0.65));
       angleDeg = Math.max(-52, Math.min(52, Math.round((dx / Math.max(40, Math.abs(dy) + 50)) * 68)));
       elevationDeg = Math.max(6, Math.min(46, Math.round(14 + Math.max(0, -dy) * 0.14)));
-      if (dy > 90 && Math.abs(dx) < 60) {
-        direction = 'down';
-        intensity = 0.24;
-        elevationDeg = 6;
-      } else if (angleDeg <= -26) direction = 'pull';
+      if (dy > 90 && Math.abs(dx) < 60) { direction = 'down'; intensity = 0.24; elevationDeg = 6; }
+      else if (angleDeg <= -26) direction = 'pull';
       else if (angleDeg < -10) direction = 'left';
       else if (angleDeg >= 34) direction = 'late_cut';
       else if (angleDeg >= 24) direction = 'cut';
       else if (angleDeg > 10) direction = 'right';
       else if (elevationDeg > 30) direction = 'up';
     }
-
-    emitSwing({
-      sessionId: activeSessionId,
-      intensity: Math.round(intensity * 100) / 100,
-      direction,
-      angleDeg,
-      elevationDeg,
-      swingSpeed: Math.round(12 + intensity * 22),
-      durationMs: Math.round(dt),
-      timestamp: Date.now(),
-      source: 'touch',
-    });
+    onSwipe({ intensity: Math.round(intensity * 100) / 100, direction, angleDeg, elevationDeg, swingSpeed: Math.round(12 + intensity * 22), durationMs: Math.round(dt) });
   };
-
-  if (isPlaying && connStatus === 'connected') {
-    return (
-      <div className="flex h-[100dvh] w-full flex-col justify-between bg-stadium-night text-white safe-top safe-bottom safe-x select-none overflow-hidden">
-        <div className="flex items-center justify-between gap-2 pb-2">
-          <div className="flex items-center gap-2 rounded-xl border border-emerald-400/30 bg-emerald-500/15 px-3 py-1.5 text-xs font-bold text-emerald-200">
-            <Wifi className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{activeSessionId}</span>
-            <span className="text-emerald-400">• {controlMode === 'motion' ? 'Motion' : 'Swipe'}</span>
-          </div>
-          {score && (
-            <div className="font-mono text-sm font-bold text-white">
-              {score.runs}/{score.wickets}{' '}
-              <span className="text-slate-400">({formatOvers(score.balls)})</span>
-            </div>
-          )}
-          <button
-            type="button"
-            onClick={() => setIsPlaying(false)}
-            className="rounded-xl border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-semibold text-slate-300"
-          >
-            Setup
-          </button>
-        </div>
-
-        <div
-          onPointerDown={handleTouchStart}
-          onPointerUp={handleTouchEnd}
-          className={`relative flex flex-1 touch-none flex-col items-center justify-center rounded-3xl border-2 p-6 text-center transition-all ${
-            ballIncoming
-              ? 'border-amber-400 bg-gradient-to-b from-amber-500/20 to-emerald-500/10 shadow-[0_0_50px_rgba(245,179,1,0.3)]'
-              : lastOutcome?.isSix
-                ? 'border-amber-300 bg-amber-500/20'
-                : lastOutcome?.isWicket
-                  ? 'border-red-500 bg-red-500/20'
-                  : 'border-emerald-400/30 bg-gradient-to-b from-slate-900/90 to-slate-950'
-          }`}
-        >
-          {ballIncoming ? (
-            <div className="animate-pulse">
-              <Zap className="mx-auto h-14 w-14 text-amber-400" aria-hidden="true" />
-              <div className="mt-2 font-display text-4xl font-extrabold uppercase tracking-wider text-amber-300">
-                Swing Now!
-              </div>
-              <p className="mt-1 text-xs text-amber-100/80">
-                {controlMode === 'motion' ? 'Swing your phone like a bat' : 'Swipe upward to strike'}
-              </p>
-            </div>
-          ) : lastOutcome ? (
-            <div className="animate-pop-in">
-              <div
-                className={`font-display text-5xl font-extrabold uppercase italic ${
-                  lastOutcome.isSix
-                    ? 'text-amber-300'
-                    : lastOutcome.isBoundary
-                      ? 'text-emerald-300'
-                      : lastOutcome.isWicket
-                        ? 'text-red-400'
-                        : 'text-white'
-                }`}
-              >
-                {lastOutcome.feedback}
-              </div>
-              <div className="mt-1 text-sm font-semibold text-slate-300">{lastOutcome.subtext}</div>
-            </div>
-          ) : (
-            <div>
-              <Smartphone
-                className="mx-auto h-14 w-14 text-emerald-400"
-                style={{ transform: `rotate(${Math.max(-35, Math.min(35, lastSwing?.angleDeg || 0))}deg)` }}
-                aria-hidden="true"
-              />
-              <div className="mt-3 font-display text-3xl font-extrabold uppercase tracking-wider text-white">
-                {controlMode === 'motion' ? 'Hold Like a Bat' : 'Swipe Pad Ready'}
-              </div>
-              <p className="mt-1 max-w-xs text-xs text-slate-400">
-                {controlMode === 'motion'
-                  ? 'Swing across your body to hit! You can also swipe upward on this pad.'
-                  : 'Swipe straight up to drive, left to pull, right to cover drive.'}
-              </p>
-            </div>
-          )}
-
-          {controlMode === 'motion' && hasRealSensorData && liveSample && (
-            <div className="mt-6 w-full max-w-[240px]">
-              <div className="flex justify-between font-mono text-[10px] text-slate-400">
-                <span>ACCEL {liveSample.accelMagnitude.toFixed(1)}</span>
-                <span>GYRO {Math.round(liveSample.gyroMagnitude)}°/s</span>
-              </div>
-              <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
-                <div
-                  className="h-full bg-emerald-400 transition-all duration-75"
-                  style={{ width: `${Math.min(100, (liveSample.accelMagnitude / 25) * 100)}%` }}
-                />
-              </div>
-            </div>
-          )}
-        </div>
-
-        <div className="mt-3 flex items-center justify-between gap-2 text-xs text-slate-400">
-          <span>
-            {lastSwing
-              ? `Last: ${lastSwing.direction.toUpperCase()} • ${Math.round(lastSwing.intensity * 100)}% power`
-              : 'Waiting for first swing…'}
-          </span>
-          {controlMode === 'motion' && (
-            <button
-              type="button"
-              onClick={() => {
-                setIsPlaying(false);
-                runCalibration();
-              }}
-              className="flex items-center gap-1 rounded-lg bg-white/5 px-2.5 py-1.5 font-semibold text-slate-200"
-            >
-              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-              Recalibrate
-            </button>
-          )}
-        </div>
-      </div>
-    );
-  }
-
   return (
-    <div className="flex min-h-[100dvh] w-full flex-col bg-stadium-night text-white safe-top safe-bottom safe-x overflow-y-auto">
-      <div className="mx-auto flex w-full max-w-md flex-1 flex-col gap-3.5 py-3">
-        <div className="flex items-center justify-between">
-          <div>
-            <div className="font-display text-2xl font-extrabold uppercase tracking-wider">
-              Crease<span className="text-emerald-400">Strike</span>
-            </div>
-            <div className="text-[10px] font-bold uppercase tracking-[0.2em] text-slate-400">
-              Mobile Bat Controller
-            </div>
-          </div>
-          <div className="flex items-center gap-2">
-            {battery && (
-              <div className="flex items-center gap-1 rounded-full border border-white/10 bg-white/5 px-2.5 py-1 font-mono text-[10px] text-slate-200">
-                <Battery className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
-                {Math.round(battery.level * 100)}%
-              </div>
-            )}
-            <div
-              className={`flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-bold ${
-                connStatus === 'connected'
-                  ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-300'
-                  : connStatus === 'connecting' || connStatus === 'reconnecting'
-                    ? 'border-amber-400/40 bg-amber-500/15 text-amber-200'
-                    : 'border-red-400/40 bg-red-500/15 text-red-200'
-              }`}
-            >
-              {connStatus === 'connected' ? (
-                <Wifi className="h-3.5 w-3.5" aria-hidden="true" />
-              ) : connStatus === 'connecting' || connStatus === 'reconnecting' ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-              ) : (
-                <WifiOff className="h-3.5 w-3.5" aria-hidden="true" />
-              )}
-              <span className="capitalize">{connStatus.replace('_', ' ')}</span>
-            </div>
-          </div>
-        </div>
-
-        {connStatus !== 'connected' && (
-          <div className="glass-panel rounded-2xl p-4">
-            <label htmlFor="session-input" className="text-xs font-bold uppercase tracking-wider text-slate-300">
-              Game Session ID
-            </label>
-            <div className="mt-2 flex gap-2">
-              <input
-                id="session-input"
-                type="text"
-                value={sessionIdInput}
-                onChange={(e) => setSessionIdInput(e.target.value.toUpperCase())}
-                maxLength={8}
-                placeholder="ABC123"
-                className="min-w-0 flex-1 rounded-xl border border-white/15 bg-slate-950 px-3 py-2.5 font-mono text-lg font-bold uppercase tracking-widest text-white focus:border-emerald-400 focus:outline-none"
-              />
-              <button
-                type="button"
-                onClick={() => joinSession(sessionIdInput)}
-                className="rounded-xl bg-emerald-500 px-4 py-2.5 font-display text-lg font-extrabold uppercase text-slate-950"
-              >
-                Connect
-              </button>
-            </div>
-            {connError && <p className="mt-2 text-xs font-semibold text-red-400">{connError}</p>}
-          </div>
-        )}
-
-        <div className="glass-panel rounded-2xl p-4 space-y-3">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2 font-display text-xl font-bold uppercase">
-              <Activity className="h-5 w-5 text-emerald-400" aria-hidden="true" />
-              Motion Sensors
-            </div>
-            <div className="flex items-center gap-1.5">
-              <span className="rounded-md bg-white/10 px-2 py-0.5 text-[10px] font-bold uppercase text-slate-200">
-                {sensorState.replace('_', ' ')}
-              </span>
-              <button
-                type="button"
-                onClick={() => setShowDebug((v) => !v)}
-                aria-label="Toggle sensor debug view"
-                className={`rounded-md p-1 transition ${showDebug ? 'bg-amber-400 text-slate-950' : 'bg-white/10 text-slate-300'}`}
-              >
-                <Bug className="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
-            </div>
-          </div>
-
-          {sensorState === 'insecure_context' && (
-            <div className="flex gap-2 rounded-xl border border-amber-400/40 bg-amber-500/10 p-3 text-xs text-amber-200">
-              <ShieldAlert className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
-              <div>
-                <strong>HTTPS required for phone motion sensors.</strong> On local HTTP, use{' '}
-                <strong>Swipe Pad Mode</strong> below, or serve via HTTPS to enable real accelerometer & gyroscope swing control.
-              </div>
-            </div>
-          )}
-
-          {sensorState === 'denied' && (
-            <div className="rounded-xl border border-red-400/40 bg-red-500/10 p-3 text-xs text-red-200">
-              Motion permission was denied. Reset site permissions in browser settings or switch to Swipe Pad Mode below.
-            </div>
-          )}
-
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={startMotionSensors}
-              disabled={sensorState === 'insecure_context' || sensorState === 'unsupported'}
-              className={`flex items-center justify-center gap-1.5 rounded-xl border py-2.5 text-xs font-bold uppercase transition disabled:opacity-40 ${
-                controlMode === 'motion'
-                  ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
-                  : 'border-white/10 bg-white/5 text-slate-300'
-              }`}
-            >
-              <Smartphone className="h-4 w-4" aria-hidden="true" />
-              Motion Bat
-            </button>
-            <button
-              type="button"
-              onClick={() => setControlMode('touch')}
-              className={`flex items-center justify-center gap-1.5 rounded-xl border py-2.5 text-xs font-bold uppercase transition ${
-                controlMode === 'touch'
-                  ? 'border-sky-400 bg-sky-500/20 text-sky-200'
-                  : 'border-white/10 bg-white/5 text-slate-300'
-              }`}
-            >
-              <Hand className="h-4 w-4" aria-hidden="true" />
-              Swipe Pad
-            </button>
-          </div>
-
-          {showDebug && (
-            <div className="rounded-xl border border-amber-400/30 bg-slate-950/85 p-3 font-mono text-[10px] text-slate-300 space-y-2">
-              <div className="font-bold uppercase text-amber-300">
-                Real Hardware Sensor Debug ({hasRealSensorData ? 'Live' : 'No hardware samples'})
-              </div>
-              {liveSample ? (
-                <>
-                  <div className="grid grid-cols-3 gap-1">
-                    <span>AX: {liveSample.ax.toFixed(2)}</span>
-                    <span>AY: {liveSample.ay.toFixed(2)}</span>
-                    <span>AZ: {liveSample.az.toFixed(2)}</span>
-                    <span>α: {Math.round(liveSample.alpha)}°</span>
-                    <span>β: {Math.round(liveSample.beta)}°</span>
-                    <span>γ: {Math.round(liveSample.gamma)}°</span>
-                    <span>Gα: {Math.round(liveSample.alphaRate)}</span>
-                    <span>Gβ: {Math.round(liveSample.betaRate)}</span>
-                    <span>Gγ: {Math.round(liveSample.gammaRate)}</span>
-                  </div>
-                  <div className="text-emerald-300">
-                    |A|: {liveSample.accelMagnitude.toFixed(2)} m/s² · |G|: {Math.round(liveSample.gyroMagnitude)}°/s · Sens: {motionSensitivity.toFixed(1)}×
-                  </div>
-                </>
-              ) : (
-                <div className="text-slate-500">
-                  No real DeviceMotion events received yet. Enable Motion Bat over HTTPS on a smartphone.
-                </div>
-              )}
-              {swingLog.length > 0 && (
-                <div className="border-t border-white/10 pt-2 space-y-1">
-                  <div className="text-sky-300 font-bold">Recent Swings:</div>
-                  {swingLog.map((s, i) => (
-                    <div key={`${s.timestamp}-${i}`}>
-                      {s.source} · {s.direction} · {Math.round(s.intensity * 100)}% · {s.angleDeg}°
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-
-        {controlMode === 'motion' && (
-          <div className="glass-panel rounded-2xl p-4 space-y-3">
-            <div className="flex items-center justify-between">
-              <div className="font-display text-xl font-bold uppercase">Bat Calibration</div>
-              {calStep === 'done' && (
-                <span className="flex items-center gap-1 text-xs font-bold text-emerald-400">
-                  <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
-                  Ready
-                </span>
-              )}
-            </div>
-
-            {calStep === 'hold' && (
-              <div className="rounded-xl bg-sky-500/15 p-3 text-center text-sm font-bold text-sky-200">
-                Hold your phone steady in your batting stance…
-              </div>
-            )}
-            {calStep === 'test_swing' && (
-              <div className="animate-pulse rounded-xl bg-amber-500/20 p-3 text-center text-sm font-bold text-amber-200">
-                Perform one smooth test swing now!
-              </div>
-            )}
-            {calStep === 'done' && profile && (
-              <div className="rounded-xl bg-emerald-500/15 p-3 text-xs text-emerald-200">
-                Calibrated! Threshold: {profile.accelThreshold} m/s² · Peak: {profile.testSwingPeak} m/s²
-              </div>
-            )}
-
-            <button
-              type="button"
-              onClick={runCalibration}
-              disabled={calStep === 'hold' || calStep === 'test_swing'}
-              className="w-full rounded-xl border border-white/15 bg-white/10 py-2.5 text-xs font-bold uppercase tracking-wider text-white transition hover:bg-white/20 disabled:opacity-50"
-            >
-              {calStep === 'done' ? 'Recalibrate Bat' : 'Start Calibration'}
-            </button>
-          </div>
-        )}
-
-        <button
-          type="button"
-          disabled={connStatus !== 'connected'}
-          onClick={handleStartPlaying}
-          className="mt-auto w-full rounded-2xl bg-gradient-to-r from-emerald-500 to-emerald-400 py-4 font-display text-2xl font-extrabold uppercase tracking-wider text-slate-950 shadow-[0_12px_32px_rgba(16,185,129,0.4)] transition active:scale-[0.98] disabled:opacity-40"
-        >
-          Start Playing
-        </button>
-      </div>
+    <div className={`touch-none ${className}`} onPointerDown={(e) => { start.current = { x: e.clientX, y: e.clientY, t: performance.now() }; }} onPointerUp={end} onPointerCancel={() => { start.current = null; }}>
+      {children}
     </div>
+  );
+}
+
+/** Live numbers, for checking that the sensors work. Kept off the playing screen. */
+function Readings({ sample, sensors, pipe }: { sample: React.RefObject<RawSample | null>; sensors: MobileSensorManager; pipe: React.RefObject<MotionPipeline | null> }) {
+  const [, tick] = useState(0);
+  useEffect(() => { const t = window.setInterval(() => tick((n) => n + 1), 150); return () => window.clearInterval(t); }, []);
+  const s = sample.current;
+  if (!s) return null;
+  const n = (v: number, d = 0) => (Number.isNaN(v) ? 'none' : v.toFixed(d));
+  const { health } = sensors;
+  const rows: [string, string][] = [
+    ['Sensors', [health.motion && 'accelerometer', health.gyroscope && 'gyroscope', health.orientation && 'orientation'].filter(Boolean).join(', ')],
+    ['Rate', `${Math.round(health.hz)} per second, ${health.delayMs.toFixed(0)} ms old`],
+    ['Accelerometer', `${n(s.ax, 1)}  ${n(s.ay, 1)}  ${n(s.az, 1)} m/s²`],
+    ['Gyroscope', `${n(s.ra)}  ${n(s.rb)}  ${n(s.rg)} °/s`],
+    ['Orientation', `${n(s.oa)}  ${n(s.ob)}  ${n(s.og)} °`],
+    ['Swing', (pipe.current?.swing.state ?? '').replace(/_/g, ' ').toLowerCase()],
+  ];
+  return (
+    <dl className="glass-panel grid grid-cols-[auto,1fr] gap-x-3 gap-y-1 rounded-2xl p-3 text-xs">
+      {rows.map(([k, v]) => [<dt key={k} className="text-slate-400">{k}</dt>, <dd key={`${k}v`} className="text-right font-mono tabular-nums">{v}</dd>])}
+    </dl>
   );
 }

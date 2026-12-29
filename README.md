@@ -28,7 +28,7 @@ Built with React, TypeScript, Three.js (React Three Fiber), Node.js, Express and
   | Tournament | 12 per match | 3 |
 
   The tournament is a three-match knockout. Progress is saved in the browser.
-- **Phone controller:** QR pairing, calibration, swing detection and a swipe pad. See [Play with a phone](#play-with-a-phone).
+- **Phone controller:** follows the bat's direction, speed and face, recognises 11 shots, and has a swipe pad as a fallback. See [Play with a phone](#play-with-a-phone).
 - **Match display:** scoreboard, shot analysis, ball speed, results screen and a leaderboard stored on the server.
 - **Sound:** generated in the browser; no recordings.
 
@@ -65,11 +65,14 @@ The on-screen buttons at the bottom right play shots with a mouse.
 
 1. Connect the phone and computer to the same Wi-Fi.
 2. Choose **Play with Phone** and scan the QR code.
-3. Follow the steps on the phone.
+3. Continue past the certificate warning. It appears because this computer makes its own certificate.
+4. Tap **Use as a bat**, allow motion and follow the calibration steps.
 
-**Phones allow motion sensors only over HTTPS.** `npm run dev` uses HTTP, so the phone falls back to the swipe pad. To try motion control, serve the game over HTTPS, for example through a tunnel, and set `VITE_CONTROLLER_BASE_URL` to that address.
+Phones allow motion sensors only over HTTPS, so the server also opens a secure address on port 3443. If the page does not load, allow Node.js through Windows Firewall on private networks. The swipe pad works without motion sensors.
 
-Pairing and swing messages have been tested with a scripted phone. **Motion control has not been tested on a physical phone.**
+Press `F8` for the motion dashboard. The [phone bat guide](docs/MOTION_CONTROLLER.md) covers settings, recording, measured results and a test checklist.
+
+**Motion control has been tested only with a simulated phone, not a physical one.**
 
 ## Settings
 
@@ -80,6 +83,7 @@ All settings are optional.
 | `PORT` | `3001` | Server port |
 | `HOST` | `0.0.0.0` | Network interface to listen on |
 | `PUBLIC_URL` | none | Public address reported by the server for QR codes |
+| `HTTPS_PORT` | `3443` | Secure address for phones; `0` turns it off |
 | `SESSION_TTL_MS` | `1800000` | Phone session lifetime (30 minutes) |
 | `CLIENT_DEV_PORT` | `5173` | Client port reported for QR codes during development |
 | `VITE_SERVER_URL` | same address as the page | Socket.IO server |
@@ -91,12 +95,12 @@ Set the server variables in your shell; the server does not read a `.env` file. 
 
 ```bash
 npm run typecheck   # shared, server and client
-npm test            # 85 tests
+npm test            # 120 tests
 npm run build       # production build
 npm start           # serve the built game on port 3001
 ```
 
-The tests cover ball flight, bat contact, fielding, the laws, 300 complete simulated innings, pausing, swing detection, the bowler's timing, the umpire's signals, twelve fielding situations, and how closely the fielder model's hands match the simulated ones, and that the bat model has the outline the simulation uses. The server has no automated tests. To print the balance of each shot and timing, run `npx tsx shared/src/__tests__/balance.mts`.
+The tests cover ball flight, bat contact, fielding, the laws, 300 complete simulated innings, pausing, swing recognition, phone connections, the bowler's timing, the umpire's signals, twelve fielding situations, and how closely the fielder model's hands match the simulated ones, and that the bat model has the outline the simulation uses. The server has no automated tests. To print the balance of each shot and timing, run `npx tsx shared/src/__tests__/balance.mts`.
 
 To host the game, run `npm run build` and `npm start` behind an HTTPS proxy that supports WebSockets.
 
@@ -108,7 +112,7 @@ To host the game, run `npm run build` and `npm start` behind an HTTPS proxy that
 - **The ball travels at about two thirds of the speed shown,** and is drawn a little larger than life, to give time to react.
 - **All nine fielders share one face and one kit.**
 - **The bowler and keeper have no gathering or catching animations.** The simulation tests their hands too, but their figures only run to the ball.
-- **If the desktop page reconnects,** a paired phone must be paired again.
+- **Motion control is unproven on real phones.** The phone cannot measure its position, so the game lines the bat up with the ball within each stroke's reach.
 - **Other players are placeholders.** The keeper and running batters are still mannequins.
 - **One umpire.** He stands at the bowler's end. He does not signal byes or leg byes, and the dead-ball signal exists but nothing in a match calls for it.
 - **Broken stumps use a scripted animation,** aimed by where and how fast the ball hit. The Rapier physics library is loaded but does not drive them.

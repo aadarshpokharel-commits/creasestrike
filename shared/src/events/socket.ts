@@ -1,20 +1,49 @@
 import type {
   BallOutcome,
   BatteryInfo,
-  CalibrationProfile,
   DeliverySpec,
   ScoreState,
   SessionInfo,
   SwingEvent,
 } from '../types/game.js';
+import type { CalibrationProfile, CalibrationProgress, MotionSettings } from '../motion/motion.js';
+
+/** Either end may change these; the server passes them to the other. */
+export interface SettingsSync { sessionId: string; motion: MotionSettings; handedness: 'right' | 'left' }
+
+/** Live readings for the motion dashboard. Only sent while it is open. */
+export interface MotionBatch {
+  sessionId: string;
+  /** t, ax, ay, az, ra, rb, rg, oa, ob, og, exactly as the phone reported them. Missing values are null. */
+  rows: (number | null)[][];
+  state: string;
+  sensorDelayMs: number;
+  hz: number;
+}
+
+/** Messages that mean the same in both directions. */
+interface MotionEvents {
+  'swing-notice': (payload: { sessionId: string; id: number }) => void;
+  'swing-cancel': (payload: { sessionId: string; id: number }) => void;
+  /** Blade and face directions: six numbers. */
+  'bat-pose': (payload: { sessionId: string; p: number[] }) => void;
+  'motion-samples': (payload: MotionBatch) => void;
+  'motion-debug': (payload: { sessionId: string; on: boolean }) => void;
+  'calibration-progress': (payload: { sessionId: string; progress: CalibrationProgress }) => void;
+  'settings-sync': (payload: SettingsSync) => void;
+}
 
 export interface CreateSessionPayload {
   sessionId?: string;
+  /** Proves this is the same game page coming back. */
+  desktopToken?: string;
 }
 
 export interface CreateSessionAck {
   ok: boolean;
   session?: SessionInfo;
+  desktopToken?: string;
+  profile?: CalibrationProfile | null;
   error?: string;
 }
 
@@ -32,7 +61,8 @@ export interface JoinSessionAck {
   code?: 'NOT_FOUND' | 'EXPIRED' | 'OCCUPIED' | 'INVALID';
 }
 
-export interface ClientToServerEvents {
+export interface ClientToServerEvents extends MotionEvents {
+  'time-sync': (ack: (serverTs: number) => void) => void;
   'create-session': (
     payload: CreateSessionPayload,
     ack: (res: CreateSessionAck) => void,
@@ -58,12 +88,11 @@ export interface ClientToServerEvents {
   'ball-delivered': (payload: { sessionId: string; delivery: DeliverySpec }) => void;
   'shot-result': (payload: { sessionId: string; outcome: BallOutcome }) => void;
   'score-update': (payload: { sessionId: string; score: ScoreState }) => void;
-  'settings-sync': (payload: { sessionId: string; motionSensitivity: number; handedness: 'right' | 'left' }) => void;
   'game-over': (payload: { sessionId: string; score: ScoreState }) => void;
   'heartbeat': (payload: { sessionId: string; role: 'desktop' | 'controller'; ts: number }) => void;
 }
 
-export interface ServerToClientEvents {
+export interface ServerToClientEvents extends MotionEvents {
   'session-connected': (payload: { session: SessionInfo }) => void;
   'controller-ready': (payload: {
     sessionId: string;
@@ -82,7 +111,6 @@ export interface ServerToClientEvents {
   'ball-delivered': (payload: { sessionId: string; delivery: DeliverySpec }) => void;
   'shot-result': (payload: { sessionId: string; outcome: BallOutcome }) => void;
   'score-update': (payload: { sessionId: string; score: ScoreState }) => void;
-  'settings-sync': (payload: { sessionId: string; motionSensitivity: number; handedness: 'right' | 'left' }) => void;
   'game-over': (payload: { sessionId: string; score: ScoreState }) => void;
   'peer-disconnected': (payload: { sessionId: string; role: 'desktop' | 'controller'; reason: string }) => void;
   'peer-reconnected': (payload: { sessionId: string; role: 'desktop' | 'controller' }) => void;

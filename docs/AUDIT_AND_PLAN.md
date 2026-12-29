@@ -53,6 +53,9 @@ Audited 2026-12-28 against the baseline commit `4858001`. No game code had been 
 11. Left-handed mode mirrors the bat only, not the field, delivery lines or shot directions. *(Code)*
 
 ### Phone controller
+
+*Update, December 2026: findings 12–15 have been addressed in code and tested with a simulated phone. See [the phone bat guide](MOTION_CONTROLLER.md). A physical phone has still not been tested.*
+
 12. **Motion control cannot work on a phone as shipped.** Browsers require HTTPS for motion sensors and local play is HTTP, so phones fall back to swiping. *(Code)*
 13. **If the desktop drops and reconnects, the phone is orphaned.** The server issues a new session ID and swings stop arriving. *(Measured)*
 14. **Swings register late.** Detection reports 85-320 ms after a swing starts, with no correction, while the "perfect" window is 62 ms either side. *(Code)*
@@ -88,7 +91,7 @@ Each ends with a Git checkpoint, the tests, and an inspected run of the game.
 | 4 (done) | Simulation core: release, swing, seam, bounce, stumps, wides and no-balls judged from position | Stump hits always match the ball's path |
 | 5 (done) | Swept bat-ball collision, edges, shot types | Contact comes from bat and ball positions |
 | 6 (done) | Fielding, catching, throwing, running, all dismissals, innings and overs | Every run traces to an event; bugs 9-11 fixed |
-| 7 | Local HTTPS, session recovery, latency correction, orientation-based swing | Confirmed on **your** phone |
+| 7 | Local HTTPS, session recovery, latency correction, orientation-based swing (built; waiting for a phone test) | Confirmed on **your** phone |
 | 8 (audio remains) | Stadium, crowd, turf, lighting, audio | Reviewed against the screenshot |
 | 9 | Full-match tests, performance, README correction | Suite passes; frame rate recorded |
 

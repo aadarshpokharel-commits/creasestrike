@@ -5,7 +5,7 @@ import { sampleDeliveryPosition } from '../physics/ballTrajectory.js';
 /** Blade measured from the sweet spot, metres. */
 export const BAT = { TO_SHOULDER: 0.34, TO_TOE: 0.22, HALF_WIDTH: 0.056, HALF_DEPTH: 0.02 } as const;
 
-export type StrokeKind = 'drive' | 'block' | 'pull' | 'cut';
+export type StrokeKind = 'drive' | 'block' | 'pull' | 'cut' | 'sweep';
 
 export interface BatPose {
   /** Sweet spot. */
@@ -27,6 +27,10 @@ export interface SwingPlan {
   /** Line and height the batter expected when committing to the stroke. */
   expected: { x: number; y: number };
   aim: { yaw: number; pitch: number };
+  /** Face turned about the blade, away from the direction of travel, radians. */
+  open: number;
+  /** The phone is still swinging, so this is a forecast. */
+  provisional: boolean;
   sweetAtHit: Vec3;
   /** Rotation speed (rad/s) and swing radius (m). */
   omega: number;
@@ -69,25 +73,63 @@ const REACH: Record<StrokeKind, { x: [number, number]; y: [number, number]; z: n
   block: { x: [-0.4, 0.6], y: [0.24, 1.55], z: 8.5, radius: 1.1 },
   pull: { x: [-0.6, 0.32], y: [0.5, 1.75], z: 8.35, radius: 0.95 },
   cut: { x: [0.24, 1.15], y: [0.34, 1.35], z: 8.7, radius: 0.95 },
+  sweep: { x: [-0.6, 0.42], y: [0.12, 0.72], z: 8.1, radius: 1 },
 };
 
+const KIND_OF_SHOT: Partial<Record<ShotType, StrokeKind>> = {
+  defensive: 'block', pull_shot: 'pull', hook_shot: 'pull', cut_shot: 'cut', square_cut: 'cut', late_cut: 'cut', sweep_shot: 'sweep',
+};
+const isHorizontal = (k: StrokeKind) => k === 'pull' || k === 'cut' || k === 'sweep';
+
 export function strokeKind(s: SwingEvent): StrokeKind {
+  if (s.motion) return KIND_OF_SHOT[s.motion.shot] ?? 'drive';
   if (s.direction === 'down' || s.elevationDeg < -4 || s.intensity < 0.28) return 'block';
   if (s.direction === 'pull') return 'pull';
   if (s.direction === 'cut' || s.direction === 'late_cut') return 'cut';
   return 'drive';
 }
 
-export function planSwing(spec: DeliverySpec, swing: SwingEvent, pressedAt: number, rng: () => number): SwingPlan {
+/** Launch pitch of a straight-bat stroke from how steeply the phone was rising. The first part keeps a drive on the ground. */
+const PITCH_FROM_ATTACK = [[-30, -8], [8, -4], [20, 1], [32, 14], [48, 26], [70, 36]] as const;
+
+/** Turns what the phone measured into the line of the stroke, within what a body can do with that stroke. */
+function motionAim(kind: StrokeKind, swing: SwingEvent) {
+  const m = swing.motion!;
+  const { pathYawDeg: yaw, attackDeg: up } = m;
+  const flat = clamp(up * 0.6 - 6, -8, 30);
+  switch (kind) {
+    case 'block': return { yaw: clamp(yaw, -35, 35), pitch: -5, open: m.faceOpenDeg * 0.4 };
+    case 'drive': return { yaw: clamp(yaw, -52, 58), pitch: lookup(PITCH_FROM_ATTACK, up), open: m.faceOpenDeg };
+    case 'cut': return m.shot === 'late_cut'
+      ? { yaw: lookup([[60, 62], [150, 76]], yaw), pitch: Math.min(flat, 8), open: m.faceOpenDeg * 0.4 }
+      : { yaw: lookup([[10, 36], [110, 68]], yaw), pitch: flat, open: m.faceOpenDeg * 0.4 };
+    default: return { yaw: lookup([[-125, -68], [-40, -26]], yaw), pitch: m.shot === 'hook_shot' ? Math.max(flat, 6) : flat, open: m.faceOpenDeg * 0.4 };
+  }
+}
+
+export interface SwingTiming {
+  /** When a phone's bat reaches, or reached, its fastest point: seconds after release. */
+  impactAt?: number;
+  /** 1 gives the usual help with timing, 0 none. */
+  help?: number;
+}
+
+export function planSwing(spec: DeliverySpec, swing: SwingEvent, pressedAt: number, rng: () => number, timing: SwingTiming = {}): SwingPlan {
   const kind = strokeKind(swing);
   const reach = REACH[kind];
   const lead = SWING_LEAD[swing.source];
   const z = swing.direction === 'late_cut' ? 8.8 : reach.z;
   const ballAt = timeAtZ(spec, z);
-  const err = pressedAt + lead - ballAt;
+  const measured = timing.impactAt !== undefined;
+  const err = (timing.impactAt ?? pressedAt + lead) - ballAt;
   const absMs = Math.abs(err) * 1000;
-  const residual = absMs <= 400 ? lookup(RESIDUAL_MS, absMs) : absMs - 180;
-  const hitAt = Math.max(ballAt + (Math.sign(err) * residual) / 1000, pressedAt + Math.min(0.03, lead));
+  const helped = absMs <= 400 ? lookup(RESIDUAL_MS, absMs) : absMs - 180;
+  const help = timing.help ?? 1;
+  // Less help mixes in the player's own error; more help forgives a bigger one
+  const residual = help > 1 ? lookup(RESIDUAL_MS, absMs / help) + Math.max(0, absMs / help - 400) : helped + (absMs - helped) * (1 - help);
+  const asked = ballAt + (Math.sign(err) * residual) / 1000;
+  // A key press cannot be in the past. A measured swing can: the message took time to arrive.
+  const hitAt = measured ? asked : Math.max(asked, pressedAt + Math.min(0.03, lead));
 
   // The batter plays the line they have seen. Seam movement is only seen if the ball pitched long enough ago.
   const seenAt = pressedAt - 0.12;
@@ -101,16 +143,19 @@ export function planSwing(spec: DeliverySpec, swing: SwingEvent, pressedAt: numb
     y: arrival.y + gauss(rng) * wobble,
   };
 
-  const horizontal = kind === 'pull' || kind === 'cut';
+  const horizontal = isHorizontal(kind);
+  const moved = swing.motion ? motionAim(kind, swing) : null;
   const angle = swing.direction === 'late_cut' ? swing.angleDeg + 24 : kind === 'cut' ? swing.angleDeg + 26 : swing.angleDeg;
-  const yaw = (clamp(angle, -80, 88) * (kind === 'drive' && angle > 0 ? 1 : 0.86) * Math.PI) / 180;
-  const pitchDeg = kind === 'block' ? -5 : horizontal ? clamp(swing.elevationDeg * 0.9 - 26, -7, 26) : lookup(PITCH_FROM_ELEVATION, swing.elevationDeg);
+  const yaw = moved ? (moved.yaw * Math.PI) / 180 : (clamp(angle, -80, 88) * (kind === 'drive' && angle > 0 ? 1 : 0.86) * Math.PI) / 180;
+  const pitchDeg = moved ? moved.pitch : kind === 'block' ? -5 : horizontal ? clamp(swing.elevationDeg * 0.9 - 26, -7, 26) : lookup(PITCH_FROM_ELEVATION, swing.elevationDeg);
   const pitch = (pitchDeg * Math.PI) / 180;
   const speed = kind === 'block' ? 1.2 + power * 2 : 7.5 + power * 15;
 
   const plan: SwingPlan = {
     kind, swing, pressedAt, hitAt, timingErrorMs: err * 1000, expected,
     aim: { yaw, pitch },
+    open: moved ? (clamp(moved.open, -40, 40) * Math.PI) / 180 : 0,
+    provisional: swing.motion ? !swing.motion.final : false,
     sweetAtHit: { x: 0, y: 0, z: 0 },
     omega: speed / reach.radius,
     radius: reach.radius,
@@ -125,9 +170,26 @@ export function planSwing(spec: DeliverySpec, swing: SwingEvent, pressedAt: numb
   return plan;
 }
 
+/** Where the blade and face point. An open face is turned about the blade, so the bat still travels the same way. */
 function orient(p: SwingPlan, turn: number): { toToe: Vec3; face: Vec3 } {
-  const horizontal = p.kind === 'pull' || p.kind === 'cut';
-  if (horizontal) {
+  const square = orientSquare(p, turn);
+  if (p.open === 0) return square;
+  const { toToe: t, face: f } = square;
+  // positive opens the face to the right for a hanging bat, whose toe points down
+  const c = Math.cos(p.open);
+  const s = Math.sin(p.open);
+  return {
+    toToe: t,
+    face: {
+      x: f.x * c + (t.y * f.z - t.z * f.y) * s,
+      y: f.y * c + (t.z * f.x - t.x * f.z) * s,
+      z: f.z * c + (t.x * f.y - t.y * f.x) * s,
+    },
+  };
+}
+
+function orientSquare(p: SwingPlan, turn: number): { toToe: Vec3; face: Vec3 } {
+  if (isHorizontal(p.kind)) {
     const yaw = p.aim.yaw - turn; // sweeps from the off side round to leg
     const c = Math.cos(p.aim.pitch);
     return {
@@ -234,6 +296,7 @@ export function gauss(rng: () => number): number {
 
 /** Names the stroke for the scoreboard, from the shot chosen and the height of the ball. */
 export function nameShot(swing: SwingEvent, ballY: number): ShotType {
+  if (swing.motion && swing.motion.shot !== 'straight_drive') return swing.motion.shot;
   const kind = strokeKind(swing);
   if (kind === 'block') return 'defensive';
   if (kind === 'pull') return ballY > 1.2 || swing.elevationDeg > 34 ? 'hook_shot' : 'pull_shot';
