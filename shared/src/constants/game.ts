@@ -22,25 +22,24 @@ export const PHYSICS = {
   AIR_DRAG: 0.0042,
   FIXED_DT: 1 / 120,
   OUTFIELD_RESTITUTION: 0.42,
-  OUTFIELD_FRICTION: 4.8,
+  OUTFIELD_FRICTION: 3.2,
   PERFECT_WINDOW_MS: 62,
   GOOD_WINDOW_MS: 135,
   CONTACT_WINDOW_MS: 225,
   RUNUP_DURATION_MS: 1650,
 } as const;
 
-/** Shared canonical fielder coordinates used by BOTH 3D rendering and catch/fielding physics! */
+/** Nine fielders; with the bowler and keeper that makes eleven. Used by the simulation and the 3D scene. */
 export const FIELDER_SPOTS: ReadonlyArray<{ name: string; x: number; z: number; role: 'ring' | 'deep' }> = [
-  { name: 'Point', x: 18, z: -4, role: 'ring' },
-  { name: 'Cover', x: 24, z: -20, role: 'ring' },
-  { name: 'Mid-off', x: 12, z: -34, role: 'ring' },
-  { name: 'Mid-on', x: -12, z: -34, role: 'ring' },
-  { name: 'Mid-wicket', x: -24, z: -18, role: 'ring' },
-  { name: 'Square Leg', x: -19, z: -2, role: 'ring' },
-  { name: 'Deep Extra Cover', x: 43, z: -38, role: 'deep' },
-  { name: 'Deep Mid-wicket', x: -42, z: -38, role: 'deep' },
-  { name: 'Long On', x: -14, z: -56, role: 'deep' },
-  { name: 'Long Off', x: 14, z: -56, role: 'deep' },
+  { name: 'Point', x: 27, z: 8, role: 'ring' },
+  { name: 'Cover', x: 25, z: -10, role: 'ring' },
+  { name: 'Mid-off', x: 13, z: -26, role: 'ring' },
+  { name: 'Mid-on', x: -12, z: -27, role: 'ring' },
+  { name: 'Mid-wicket', x: -23, z: -15, role: 'ring' },
+  { name: 'Square Leg', x: -33, z: 16, role: 'ring' },
+  { name: 'Deep Mid-wicket', x: -54, z: -25, role: 'deep' },
+  { name: 'Long Off', x: 23, z: -55, role: 'deep' },
+  { name: 'Third Man', x: 32, z: 46, role: 'deep' },
 ];
 
 export interface ModeConfig {
@@ -93,9 +92,9 @@ export const GAME_MODES: Record<GameMode, ModeConfig> = {
 };
 
 export const TOURNAMENT_FIXTURES: TournamentFixture[] = [
-  { id: 'qf-1', round: 'Quarter-Final', opponent: 'Harbour Strikers', targetRuns: 16, overs: 2, difficulty: 'easy', status: 'available' },
-  { id: 'sf-1', round: 'Semi-Final', opponent: 'Metro Thunder', targetRuns: 24, overs: 2, difficulty: 'medium', status: 'locked' },
-  { id: 'f-1', round: 'Grand Final', opponent: 'Crown Royals', targetRuns: 32, overs: 2, difficulty: 'hard', status: 'locked' },
+  { id: 'qf-1', round: 'Quarter-Final', opponent: 'Harbour Strikers', targetRuns: 12, overs: 2, difficulty: 'easy', status: 'available' },
+  { id: 'sf-1', round: 'Semi-Final', opponent: 'Metro Thunder', targetRuns: 18, overs: 2, difficulty: 'medium', status: 'locked' },
+  { id: 'f-1', round: 'Grand Final', opponent: 'Crown Royals', targetRuns: 24, overs: 2, difficulty: 'hard', status: 'locked' },
 ];
 
 export interface DeliveryPreset {
@@ -257,6 +256,7 @@ export const SHOT_LABELS: Record<ShotType, string> = {
   defensive: 'Defensive Block',
   lofted_shot: 'Lofted Drive',
   miss: 'Swing & Miss',
+  none: 'No Shot',
 };
 
 export const DEFAULT_SETTINGS = {

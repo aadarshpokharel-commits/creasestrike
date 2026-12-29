@@ -36,7 +36,8 @@ export type ShotType =
   | 'late_cut'
   | 'defensive'
   | 'lofted_shot'
-  | 'miss';
+  | 'miss'
+  | 'none';
 
 export type TimingRating = 'early' | 'perfect' | 'good' | 'late' | 'miss';
 
@@ -85,8 +86,6 @@ export interface DeliverySpec {
   arrivalTimeSec: number;
   creaseX: number;
   creaseHeightY: number;
-  hitsStumps: boolean;
-  isWide: boolean;
   isNoBall: boolean;
   isFreeHit: boolean;
   releasedAt: number;
@@ -113,8 +112,12 @@ export interface BallOutcome {
   timingErrorMs: number;
   timingScore: number;
   contact: boolean;
+  /** Everything added to the total, extras included. */
   runs: number;
+  batRuns: number;
   extraRuns: number;
+  /** Runs physically completed between the wickets. */
+  runsCompleted: number;
   isWide: boolean;
   isNoBall: boolean;
   isBye: boolean;
@@ -123,9 +126,12 @@ export interface BallOutcome {
   isWicket: boolean;
   wicketType?: 'bowled' | 'caught' | 'stumped' | 'run_out' | 'lbw';
   caughtByFielderIndex?: number;
+  /** Run outs: the end where the stumps were broken. */
+  wicketEnd?: 'striker' | 'bowler';
   isBoundary: boolean;
   isSix: boolean;
   distanceMeters: number;
+  apexMeters: number;
   exitVelocity: Vec3;
   landingPos: Vec3;
   feedback: string;
@@ -153,7 +159,17 @@ export interface BatteryInfo {
   charging: boolean;
 }
 
+export interface BatterCard {
+  runs: number;
+  balls: number;
+  out: boolean;
+}
+
 export interface ScoreState {
+  batters: BatterCard[];
+  /** Indexes into `batters`. */
+  striker: number;
+  nonStriker: number;
   runs: number;
   wickets: number;
   balls: number; // legal deliveries only

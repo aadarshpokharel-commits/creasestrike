@@ -38,7 +38,21 @@ class StumpPhysicsWorld {
    * Simulates a short burst of 3 stumps + 2 bails after impact using deterministic
    * impulse kinematics (or Rapier world stepping when active).
    */
-  createInitialStumpBurst(): RigidBodyState[] {
+  createInitialStumpBurst(hit: { x: number; vx: number; vz: number } = { x: 0, vx: 0, vz: 14 }): RigidBodyState[] {
+    // The set pieces are thrown the way the ball was going, hardest at the stump it struck
+    const force = Math.min(1.3, Math.max(0.35, Math.abs(hit.vz) / 15));
+    return this.basePieces().map((b) => {
+      const near = Math.max(0.12, 1 - Math.abs(b.pos.x - hit.x) / 0.16);
+      const k = force * (b.pos.y > 0.7 ? 0.45 + near * 0.5 : near);
+      return {
+        ...b,
+        vel: { x: b.vel.x * k + hit.vx * 0.15 * near, y: b.vel.y * k, z: Math.sign(hit.vz || 1) * b.vel.z * k },
+        angVel: { x: Math.sign(hit.vz || 1) * b.angVel.x * k, y: b.angVel.y * k, z: b.angVel.z * k },
+      };
+    });
+  }
+
+  private basePieces(): RigidBodyState[] {
     return [
       // Left stump
       { pos: { x: -0.14, y: 0.39, z: 0 }, rot: { x: 0, y: 0, z: 0 }, vel: { x: -1.4, y: 2.8, z: 5.8 }, angVel: { x: 9, y: -3, z: 6 } },

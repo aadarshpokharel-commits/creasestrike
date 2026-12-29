@@ -66,6 +66,14 @@ export interface ActiveSwingState {
   triggeredAt: number;
 }
 
+export interface StumpsBreak {
+  end: 'striker' | 'bowler';
+  /** Where along the stumps the ball struck, and its velocity. */
+  x: number;
+  vx: number;
+  vz: number;
+}
+
 interface GameStore {
   mode: GameMode;
   phase: GamePhase;
@@ -89,11 +97,11 @@ interface GameStore {
 
   // Active delivery & animation triggers
   currentDelivery: DeliverySpec | null;
-  ballReleasedAt: number;
-  ballElapsedSec: number;
+  /** Runs completed so far on the ball in play. */
+  liveRuns: number;
   lastOutcome: BallOutcome | null;
   activeSwing: ActiveSwingState | null;
-  stumpsBroken: boolean;
+  stumpsBreak: StumpsBreak | null;
   fireworksBurst: number;
 
   // Actions
@@ -115,13 +123,14 @@ interface GameStore {
   setCalibrationProfile: (profile: CalibrationProfile | null) => void;
 
   startRunup: () => void;
-  releaseDelivery: (delivery: DeliverySpec, releasedAtPerf: number) => void;
+  releaseDelivery: (delivery: DeliverySpec) => void;
+  ballStruck: () => void;
+  setLiveRuns: (runs: number) => void;
+  breakStumps: (hit: StumpsBreak) => void;
   triggerSwingVisual: (event: SwingEvent) => void;
   recordOutcome: (outcome: BallOutcome) => void;
-  clearStumps: () => void;
   triggerFireworks: () => void;
   finishOrNextBall: () => void;
-  setBallElapsed: (sec: number) => void;
 }
 
 let swingSeq = 0;
@@ -146,11 +155,10 @@ export const useGameStore = create<GameStore>((set, get) => ({
   calibrationProfile: null,
 
   currentDelivery: null,
-  ballReleasedAt: 0,
-  ballElapsedSec: 0,
+  liveRuns: 0,
   lastOutcome: null,
   activeSwing: null,
-  stumpsBroken: false,
+  stumpsBreak: null,
   fireworksBurst: 0,
 
   setMode: (mode) => set({ mode }),
@@ -198,9 +206,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       currentDelivery: null,
       lastOutcome: null,
       activeSwing: null,
-      stumpsBroken: false,
-      ballReleasedAt: 0,
-      ballElapsedSec: 0,
+      stumpsBreak: null,
       activeModal: openConnection ? 'connection' : 'none',
       phase: openConnection ? 'connecting' : 'ready',
     });
@@ -224,7 +230,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
   resumeGame: () => {
     if (get().phase !== 'paused') return;
-    set({ phase: 'ready', currentDelivery: null, ballReleasedAt: 0 });
+    set({ phase: get().previousPhase });
   },
 
   resetToMenu: () =>
@@ -234,9 +240,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       currentDelivery: null,
       lastOutcome: null,
       activeSwing: null,
-      stumpsBroken: false,
-      ballReleasedAt: 0,
-      ballElapsedSec: 0,
+      stumpsBreak: null,
     }),
 
   setSession: (session) => set({ session }),
@@ -249,19 +253,16 @@ export const useGameStore = create<GameStore>((set, get) => ({
     set({
       phase: 'runup',
       currentDelivery: null,
+      activeSwing: null,
+      liveRuns: 0,
       lastOutcome: null,
-      stumpsBroken: false,
-      ballReleasedAt: 0,
-      ballElapsedSec: 0,
+      stumpsBreak: null,
     }),
 
-  releaseDelivery: (delivery, releasedAtPerf) =>
-    set({
-      phase: 'delivery',
-      currentDelivery: delivery,
-      ballReleasedAt: releasedAtPerf,
-      ballElapsedSec: 0,
-    }),
+  releaseDelivery: (delivery) => set({ phase: 'delivery', currentDelivery: delivery }),
+  ballStruck: () => set({ phase: 'ball_in_play' }),
+  setLiveRuns: (liveRuns) => set({ liveRuns }),
+  breakStumps: (stumpsBreak) => set({ stumpsBreak }),
 
   triggerSwingVisual: (event) =>
     set({
@@ -288,13 +289,11 @@ export const useGameStore = create<GameStore>((set, get) => ({
         score: nextScore,
         bestScores: nextBest,
         lastOutcome: outcome,
-        phase: outcome.contact ? 'ball_in_play' : 'outcome',
-        stumpsBroken: outcome.wicketType === 'bowled' || outcome.wicketType === 'stumped',
+        phase: 'outcome',
         fireworksBurst: outcome.isSix ? state.fireworksBurst + 1 : state.fireworksBurst,
       };
     }),
 
-  clearStumps: () => set({ stumpsBroken: false }),
   triggerFireworks: () => set((s) => ({ fireworksBurst: s.fireworksBurst + 1 })),
 
   finishOrNextBall: () => {
@@ -326,9 +325,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
         set({ phase: 'game_over' });
       }
     } else {
-      set({ phase: 'ready', stumpsBroken: false });
+      set({ phase: 'ready', stumpsBreak: null, liveRuns: 0 });
     }
   },
-
-  setBallElapsed: (ballElapsedSec) => set({ ballElapsedSec }),
 }));

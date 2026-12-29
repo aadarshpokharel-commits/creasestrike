@@ -1,6 +1,8 @@
 # CreaseStrike: audit and implementation plan
 
-Audited 2026-12-28 against the baseline commit `4858001`. No game code has been changed.
+Audited 2026-12-28 against the baseline commit `4858001`. No game code had been changed then.
+
+**Update, 2026-12-29:** milestones 4, 5 and 6 are complete, in `shared/src/sim/` and `client/src/game/match/`. Sections 1 to 3 describe the game before that work.
 
 **Verdict: keep the architecture and rebuild the ball-resolution core.** The workspace layout, rendering stack, session server and UI are sound. The central gameplay is not yet a simulation: the result is decided when a key is pressed, then an animation is played to match it.
 
@@ -83,9 +85,9 @@ Each ends with a Git checkpoint, the tests, and an inspected run of the game.
 | 1 | Audit and baseline | **Complete** |
 | 2 | First-person camera, hands on the bat, pitch and field layout | Framing agreed against your screenshot |
 | 3 | Real character models, clips and state machines; all seven umpire signals | No mannequins; each signal can be triggered on demand |
-| 4 | Simulation core: release, swing, seam, bounce, stumps, wides and no-balls judged from position | Stump hits always match the ball's path |
-| 5 | Swept bat-ball collision, edges, shot types | Contact comes from bat and ball positions |
-| 6 | Fielding, catching, throwing, running, all dismissals, innings and overs | Every run traces to an event; bugs 9-11 fixed |
+| 4 (done) | Simulation core: release, swing, seam, bounce, stumps, wides and no-balls judged from position | Stump hits always match the ball's path |
+| 5 (done) | Swept bat-ball collision, edges, shot types | Contact comes from bat and ball positions |
+| 6 (done) | Fielding, catching, throwing, running, all dismissals, innings and overs | Every run traces to an event; bugs 9-11 fixed |
 | 7 | Local HTTPS, session recovery, latency correction, orientation-based swing | Confirmed on **your** phone |
 | 8 | Stadium, crowd, turf, lighting, audio | Reviewed against the screenshot |
 | 9 | Full-match tests, performance, README correction | Suite passes; frame rate recorded |

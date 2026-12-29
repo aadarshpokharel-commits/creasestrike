@@ -45,6 +45,8 @@ export function createDeliverySpec(options: {
   releasedAt?: number;
   isFreeHit?: boolean;
   allowExtras?: boolean;
+  /** Metres the bowler's front heel landed past the popping crease. Above 0 is a no-ball. */
+  overstep?: number;
   /** Where the ball really left the bowler's hand. Defaults to a nominal over-the-wicket release. */
   releasePos?: Vec3;
 }): DeliverySpec {
@@ -54,9 +56,9 @@ export function createDeliverySpec(options: {
   const preset = DELIVERY_PRESETS[type];
 
   const allowExtras = options.allowExtras ?? true;
-  const extraRoll = allowExtras ? rng() : 0.99;
-  const isWide = extraRoll < (difficulty === 'easy' ? 0.04 : 0.03);
-  const isNoBall = !isWide && extraRoll < (difficulty === 'easy' ? 0.07 : 0.06);
+  // Bowlers lose their line now and then. Whether it is a wide is judged later, from where the ball goes.
+  const wayward = allowExtras && rng() < (difficulty === 'easy' ? 0.05 : 0.035);
+  const isNoBall = (options.overstep ?? -1) > 0;
 
   const diffSpeedBonus = difficulty === 'easy' ? -7 : difficulty === 'hard' ? 6 : 0;
   const speedKmh = Math.max(
@@ -67,22 +69,22 @@ export function createDeliverySpec(options: {
   // Arcade-calibrated speed scaling so 20.12m pitch feels responsive & readable
   const speedMs = (speedKmh / 3.6) * 0.66;
 
-  // Bowler releases over the wicket (slightly closer to camera if no-ball overstep)
+  // Over the wicket
   const nominalRelease: Vec3 = {
     x: 0.34 + lerp(-0.04, 0.04, rng()),
     y: 2.08 + lerp(-0.06, 0.08, rng()),
-    z: PITCH.BOWLER_CREASE_Z + (isNoBall ? 0.55 : -0.15),
+    z: PITCH.BOWLER_CREASE_Z - 0.15,
   };
 
   const releasePos: Vec3 = options.releasePos ? { ...options.releasePos } : nominalRelease;
 
   const bounceZ = lerp(preset.bounceZRange[0], preset.bounceZRange[1], rng());
-  const wideOffset = isWide ? (rng() > 0.5 ? 1.04 : -1.04) : 0;
-  const bounceX = isWide
+  const wideOffset = rng() > 0.5 ? 1.04 : -1.04;
+  const bounceX = wayward
     ? wideOffset
     : lerp(preset.bounceXRange[0], preset.bounceXRange[1], rng());
-  const swingAccelX = isWide ? 0 : lerp(preset.swingAccelRange[0], preset.swingAccelRange[1], rng());
-  const seamDeviationX = isWide ? 0 : lerp(preset.seamDevRange[0], preset.seamDevRange[1], rng());
+  const swingAccelX = wayward ? 0 : lerp(preset.swingAccelRange[0], preset.swingAccelRange[1], rng());
+  const seamDeviationX = wayward ? 0 : lerp(preset.seamDevRange[0], preset.seamDevRange[1], rng());
 
   const dzToBounce = Math.max(2.0, bounceZ - releasePos.z);
   const vz = speedMs;
@@ -104,17 +106,10 @@ export function createDeliverySpec(options: {
   );
   const creaseX = bounceX + (vx + swingAccelX * tBounce + seamDeviationX) * tAfterBounce;
 
-  // Authentic physical stump hit check at stumps plane (+10.06)
-  const hitsStumps =
-    !isWide &&
-    Math.abs(creaseX) <= PITCH.STUMP_SPREAD * 0.62 &&
-    creaseHeightY >= PITCH.BALL_RADIUS &&
-    creaseHeightY <= PITCH.STUMP_HEIGHT * 1.02;
-
   return {
     id: options.id,
     type,
-    label: isNoBall ? `NO BALL • ${preset.label}` : isWide ? `WIDE` : preset.label,
+    label: preset.label,
     speedKmh: Math.round(speedKmh),
     releasePos,
     initialVel: { x: vx, y: vy, z: vz },
@@ -126,12 +121,19 @@ export function createDeliverySpec(options: {
     arrivalTimeSec,
     creaseX,
     creaseHeightY,
-    hitsStumps,
-    isWide,
     isNoBall,
     isFreeHit: Boolean(options.isFreeHit),
     releasedAt: options.releasedAt ?? Date.now(),
   };
+}
+
+/**
+ * How far past the crease the bowler's front heel will land, in metres (negative is legal).
+ * The bowler is moved by this much, so an overstep can be seen as well as called.
+ */
+export function drawFrontFoot(difficulty: 'easy' | 'medium' | 'hard', rng: () => number = Math.random): number {
+  const over = rng() < (difficulty === 'easy' ? 0.035 : 0.025);
+  return over ? 0.06 + rng() * 0.12 : -(0.08 + rng() * 0.18);
 }
 
 export interface DeliverySample {
@@ -186,128 +188,5 @@ export function sampleDeliveryPosition(spec: DeliverySpec, t: number): DeliveryS
     hasBounced: true,
     bounceJustOccurred: dt2 < 0.04,
     timeSinceBounce: dt2,
-  };
-}
-
-export interface HitTrajectoryResult {
-  points: Vec3[];
-  distanceMeters: number;
-  firstBounceDistance: number;
-  firstBouncePos: Vec3 | null;
-  landingPos: Vec3;
-  maxHeight: number;
-  totalFlightTime: number;
-  clearedBoundaryOnFull: boolean;
-  crossedBoundary: boolean;
-}
-
-export function simulateHitTrajectory(
-  startPos: Vec3,
-  initialVel: Vec3,
-  maxSimSeconds = 6.5,
-): HitTrajectoryResult {
-  const dt = PHYSICS.FIXED_DT;
-  const g = PHYSICS.GRAVITY;
-  const points: Vec3[] = [{ ...startPos }];
-
-  let x = startPos.x;
-  let y = Math.max(PITCH.BALL_RADIUS, startPos.y);
-  let z = startPos.z;
-  let vx = initialVel.x;
-  let vy = initialVel.y;
-  let vz = initialVel.z;
-
-  let maxHeight = y;
-  let firstBouncePos: Vec3 | null = null;
-  let firstBounceDistance = 0;
-  let clearedBoundaryOnFull = false;
-  let crossedBoundary = false;
-  let totalTime = 0;
-  let bounceCount = 0;
-  let sampleAccum = 0;
-
-  while (totalTime < maxSimSeconds) {
-    totalTime += dt;
-    sampleAccum += dt;
-
-    if (y > PITCH.BALL_RADIUS + 0.005 || vy > 0) {
-      const speed = Math.hypot(vx, vy, vz);
-      const dragFactor = PHYSICS.AIR_DRAG * speed;
-      vx -= vx * dragFactor * dt;
-      vy -= (g + vy * dragFactor) * dt;
-      vz -= vz * dragFactor * dt;
-    } else {
-      const hSpeed = Math.hypot(vx, vz);
-      if (hSpeed > 0.05) {
-        const drop = Math.min(hSpeed, PHYSICS.OUTFIELD_FRICTION * dt);
-        const scale = (hSpeed - drop) / hSpeed;
-        vx *= scale;
-        vz *= scale;
-      } else {
-        vx = 0;
-        vz = 0;
-      }
-      vy = 0;
-    }
-
-    x += vx * dt;
-    y += vy * dt;
-    z += vz * dt;
-
-    if (y > maxHeight) maxHeight = y;
-
-    if (y <= PITCH.BALL_RADIUS) {
-      y = PITCH.BALL_RADIUS;
-      if (vy < -0.75) {
-        if (!firstBouncePos) {
-          firstBouncePos = { x, y, z };
-          firstBounceDistance = Math.hypot(x - startPos.x, z - startPos.z);
-        }
-        bounceCount++;
-        vy = -vy * (bounceCount === 1 ? PHYSICS.OUTFIELD_RESTITUTION : 0.34);
-        vx *= 0.86;
-        vz *= 0.86;
-      } else {
-        if (!firstBouncePos && Math.hypot(x - startPos.x, z - startPos.z) > 1.2) {
-          firstBouncePos = { x, y, z };
-          firstBounceDistance = Math.hypot(x - startPos.x, z - startPos.z);
-        }
-        vy = 0;
-      }
-    }
-
-    const r = Math.hypot(x, z);
-    if (!crossedBoundary && r >= PITCH.BOUNDARY_RADIUS) {
-      crossedBoundary = true;
-      if (bounceCount === 0 && y > PITCH.BALL_RADIUS + 0.1) {
-        clearedBoundaryOnFull = true;
-      }
-    }
-
-    if (sampleAccum >= 1 / 60) {
-      sampleAccum = 0;
-      points.push({ x, y, z });
-    }
-
-    if (crossedBoundary && r >= PITCH.BOUNDARY_RADIUS + 18) break;
-    if (y <= PITCH.BALL_RADIUS + 0.01 && Math.hypot(vx, vz) < 0.25 && totalTime > 0.6) break;
-  }
-
-  const finalDistance = Math.hypot(x - startPos.x, z - startPos.z);
-  const landingPos = { x, y: PITCH.BALL_RADIUS, z };
-  if (!firstBouncePos) {
-    firstBounceDistance = finalDistance;
-  }
-
-  return {
-    points,
-    distanceMeters: Math.round(finalDistance * 10) / 10,
-    firstBounceDistance: Math.round(firstBounceDistance * 10) / 10,
-    firstBouncePos,
-    landingPos,
-    maxHeight: Math.round(maxHeight * 10) / 10,
-    totalFlightTime: totalTime,
-    clearedBoundaryOnFull,
-    crossedBoundary,
   };
 }

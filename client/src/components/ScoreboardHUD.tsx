@@ -3,10 +3,8 @@ import { Pause, Play, QrCode, Smartphone, Volume2, VolumeX } from 'lucide-react'
 import {
   DELIVERY_PRESETS,
   GAME_MODES,
-  PITCH,
   SHOT_LABELS,
   formatOvers,
-  simulateHitTrajectory,
   type BallOutcome,
   type DeliveryType,
 } from '@creasestrike/shared';
@@ -17,7 +15,7 @@ interface ScoreboardHUDProps {
   onOpenConnect: () => void;
   onManualBowl: () => void;
   onReturnMenu: () => void;
-  onSwingClick: (direction: 'left' | 'straight' | 'right' | 'up' | 'down' | 'cut' | 'late_cut') => void;
+  onSwingClick: (direction: 'pull' | 'left' | 'straight' | 'right' | 'up' | 'down' | 'cut' | 'late_cut') => void;
 }
 
 function ballBadgeClass(o: BallOutcome): string {
@@ -31,8 +29,9 @@ function ballBadgeClass(o: BallOutcome): string {
 
 function ballBadgeText(o: BallOutcome): string {
   if (o.isWicket) return 'W';
-  if (o.isWide) return 'Wd';
-  if (o.isNoBall) return 'Nb';
+  if (o.isWide) return o.runs > 1 ? `${o.runs}wd` : 'Wd';
+  if (o.isNoBall) return o.runs > 1 ? `${o.runs}nb` : 'Nb';
+  if (o.isBye || o.isLegBye) return `${o.runs}${o.isBye ? 'b' : 'lb'}`;
   return String(o.runs);
 }
 
@@ -49,31 +48,26 @@ export function ScoreboardHUD({
   const session = useGameStore((s) => s.session);
   const currentDelivery = useGameStore((s) => s.currentDelivery);
   const lastOutcome = useGameStore((s) => s.lastOutcome);
+  const liveRuns = useGameStore((s) => s.liveRuns);
   const activeSwing = useGameStore((s) => s.activeSwing);
   const updateSettings = useGameStore((s) => s.updateSettings);
   const pauseGame = useGameStore((s) => s.pauseGame);
 
   const phoneConnected = Boolean(session?.controllerConnected);
-  const showBanner = (phase === 'ball_in_play' || phase === 'outcome') && lastOutcome;
+  const showBanner = phase === 'outcome' && lastOutcome;
   const recentBalls = score.history.slice(-6);
   const ballsRemaining = score.maxBalls !== null ? Math.max(0, score.maxBalls - score.balls) : null;
   const reqRuns = score.targetRuns !== null ? Math.max(0, score.targetRuns - score.runs) : null;
 
-  // Compute genuine apex height & swing speed from actual simulated ball outcome (ZERO hardcoded values!)
   const shotStats = useMemo(() => {
     if (!lastOutcome) return null;
-    let maxHeight = 0;
-    if (lastOutcome.contact) {
-      const sim = simulateHitTrajectory({ x: 0, y: 0.7, z: PITCH.CONTACT_Z }, lastOutcome.exitVelocity);
-      maxHeight = sim.maxHeight;
-    }
     const swingSpeedKmh = activeSwing?.event.swingSpeed
       ? Math.round(activeSwing.event.swingSpeed * 3.6)
       : Math.round(lastOutcome.shotPower * 112);
     return {
       shotType: SHOT_LABELS[lastOutcome.shotType],
-      timing: `${lastOutcome.timing.toUpperCase()} (${lastOutcome.timingErrorMs > 0 ? '+' : ''}${lastOutcome.timingErrorMs}ms)`,
-      height: `${maxHeight.toFixed(1)}m`,
+      timing: lastOutcome.shotType === 'none' ? '--' : `${lastOutcome.timing.toUpperCase()} (${lastOutcome.timingErrorMs > 0 ? '+' : ''}${lastOutcome.timingErrorMs}ms)`,
+      height: `${lastOutcome.apexMeters.toFixed(1)}m`,
       distance: `${lastOutcome.distanceMeters.toFixed(1)}m`,
       vAngle: `${lastOutcome.launchElevationDeg}°`,
       hAngle: `${lastOutcome.shotAngleDeg > 0 ? '+' : ''}${lastOutcome.shotAngleDeg}°`,
@@ -202,6 +196,12 @@ export function ScoreboardHUD({
           </div>
         )}
 
+        {liveRuns > 0 && phase !== 'outcome' && (
+          <div className="rounded-full border border-white/15 bg-slate-950/75 px-4 py-1 font-display text-lg font-extrabold uppercase text-white">
+            {liveRuns} {liveRuns === 1 ? 'run' : 'runs'}
+          </div>
+        )}
+
         {showBanner && lastOutcome && (
           <div key={lastOutcome.timestamp} className="animate-pop-in flex flex-col items-center text-center">
             <div
@@ -215,7 +215,7 @@ export function ScoreboardHUD({
                       : 'text-white'
               }`}
             >
-              {lastOutcome.isWicket ? 'OUT!' : lastOutcome.feedback}
+              {lastOutcome.feedback}
             </div>
             <div className="mt-1 rounded-full border border-white/15 bg-slate-950/75 px-3.5 py-0.5 text-xs font-bold uppercase tracking-wider text-slate-200">
               {lastOutcome.subtext}
@@ -271,7 +271,11 @@ export function ScoreboardHUD({
                 CS XI <span className="text-slate-500">vs</span> <span className="text-red-300">RIVALS</span>
               </div>
               <div className="text-[10px] font-semibold text-slate-300">
-                Bat: <span className="text-white">YOU</span>
+                {[score.striker, score.nonStriker].map((i, n) => (
+                  <div key={n} className={n === 0 ? 'text-white' : 'text-slate-400'}>
+                    Batter {i + 1}{n === 0 ? '*' : ''} <span className="font-mono">{score.batters[i].runs} ({score.batters[i].balls})</span>
+                  </div>
+                ))}
               </div>
             </div>
 
@@ -335,7 +339,8 @@ export function ScoreboardHUD({
             <div className="pointer-events-auto flex flex-wrap justify-end gap-1">
               {(
                 [
-                  ['left', 'Pull'],
+                  ['pull', 'Pull'],
+                  ['left', 'On'],
                   ['straight', 'Drive'],
                   ['up', 'Loft'],
                   ['right', 'Cover'],

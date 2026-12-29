@@ -1,23 +1,13 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
-import { PITCH, sampleDeliveryPosition, simulateHitTrajectory, type Vec3 } from '@creasestrike/shared';
+import { PITCH, batPose } from '@creasestrike/shared';
 import { useGameStore } from '../../stores/gameStore';
-import { audioEngine } from '../../services/audioEngine';
+import { liveMatch } from '../match/liveMatch';
 import { liveRigState } from './RiggedCricketer';
 
 export const liveBallPos = new THREE.Vector3(0.35, 1.8, -18.8);
 export const liveBallVisible = { current: false };
-
-/** Computes closest distance between point P and line segment AB (used for real 3D bat-blade vs ball collision!) */
-function pointToSegmentDistance(p: THREE.Vector3, a: THREE.Vector3, b: THREE.Vector3): { dist: number; t: number; closest: THREE.Vector3 } {
-  const ab = b.clone().sub(a);
-  const lenSq = ab.lengthSq();
-  if (lenSq < 1e-6) return { dist: p.distanceTo(a), t: 0, closest: a.clone() };
-  const t = Math.max(0, Math.min(1, p.clone().sub(a).dot(ab) / lenSq));
-  const closest = a.clone().addScaledVector(ab, t);
-  return { dist: p.distanceTo(closest), t, closest };
-}
 
 /** Exposes real live telemetry for debugging & automated Playwright gameplay verification */
 function publishDebug(extra: Record<string, unknown> = {}) {
@@ -101,11 +91,7 @@ export function CricketBall() {
   const pitchMarkerRef = useRef<THREE.Mesh>(null);
   const trailRef = useRef<THREE.InstancedMesh>(null);
 
-  const hitPointsRef = useRef<Vec3[] | null>(null);
-  const hitStartPerfRef = useRef(0);
   const lastDeliveryIdRef = useRef<string | null>(null);
-  const lastOutcomeIdRef = useRef<number>(0);
-  const bounceSoundPlayedRef = useRef(false);
   const trailHistoryRef = useRef<THREE.Vector3[]>([]);
   const dummy = useMemo(() => new THREE.Object3D(), []);
   const ballTex = useMemo(() => createLeatherBallTexture(), []);
@@ -115,103 +101,51 @@ export function CricketBall() {
 
   useFrame((_state, delta) => {
     const store = useGameStore.getState();
-    const { phase, currentDelivery, ballReleasedAt, lastOutcome } = store;
+    const { phase, currentDelivery, lastOutcome } = store;
     const ball = ballRef.current;
     const shadow = shadowRef.current;
     const marker = pitchMarkerRef.current;
     const trail = trailRef.current;
     if (!ball || !shadow || !marker || !trail) return;
 
-    if (currentDelivery && currentDelivery.id !== lastDeliveryIdRef.current) {
-      lastDeliveryIdRef.current = currentDelivery.id;
-      bounceSoundPlayedRef.current = false;
-      hitPointsRef.current = null;
-      trailHistoryRef.current = [];
-    }
-
-    if (phase === 'delivery' && currentDelivery && ballReleasedAt > 0) {
-      const elapsedSec = (performance.now() - ballReleasedAt) / 1000;
-      store.setBallElapsed(elapsedSec);
-      const sample = sampleDeliveryPosition(currentDelivery, elapsedSec);
-
-      if (sample.bounceJustOccurred && !bounceSoundPlayedRef.current) {
-        bounceSoundPlayedRef.current = true;
-        audioEngine.playBounce();
-      }
-
-      ball.visible = true;
-      shadow.visible = true;
-      liveBallVisible.current = true;
-
-      ball.position.set(sample.pos.x, sample.pos.y, sample.pos.z);
-      ball.rotation.x += delta * 28;
-      ball.rotation.z += delta * (currentDelivery.swingAccelX * 14);
-      liveBallPos.copy(ball.position);
-
-      shadow.position.set(sample.pos.x, 0.025, sample.pos.z);
-      shadow.scale.setScalar(Math.max(0.38, 1.2 - sample.pos.y * 0.2));
-
-      if (showTrajectoryGuide && !sample.hasBounced) {
-        marker.visible = true;
-        marker.position.set(currentDelivery.bounceX, 0.024, currentDelivery.bounceZ);
-      } else {
-        marker.visible = false;
-      }
-
-      // Compute exact 3D distance between moving ball sphere and live bat blade segment
-      const col = pointToSegmentDistance(liveBallPos, liveRigState.batHandleWorld, liveRigState.batToeWorld);
-      publishDebug({
-        batBallDist: +col.dist.toFixed(3),
-        sweetSpotT: +col.t.toFixed(2),
-        batSwingActive: liveRigState.batSwingActive,
-      });
-
-      trailHistoryRef.current.unshift(ball.position.clone());
-      if (trailHistoryRef.current.length > TRAIL_COUNT) trailHistoryRef.current.pop();
-      const mat = trail.material as THREE.MeshBasicMaterial;
-      mat.color.set(currentDelivery.isNoBall ? '#fbbf24' : '#f8fafc');
-      updateTrail(trail, trailHistoryRef.current, dummy, 0.62);
-      return;
-    }
-
-    if (phase === 'ball_in_play' && lastOutcome && lastOutcome.contact) {
-      marker.visible = false;
-      if (lastOutcome.timestamp !== lastOutcomeIdRef.current) {
-        lastOutcomeIdRef.current = lastOutcome.timestamp;
-        const contactStart: Vec3 = {
-          x: Math.max(-0.55, Math.min(0.65, liveBallPos.x)),
-          y: Math.max(0.3, Math.min(1.6, liveBallPos.y)),
-          z: PITCH.CONTACT_Z,
-        };
-        const sim = simulateHitTrajectory(contactStart, lastOutcome.exitVelocity);
-        hitPointsRef.current = sim.points;
-        hitStartPerfRef.current = performance.now();
+    const match = liveMatch.ball;
+    const live = phase === 'delivery' || phase === 'ball_in_play' || phase === 'outcome' || phase === 'paused';
+    if (match && currentDelivery && live) {
+      if (currentDelivery.id !== lastDeliveryIdRef.current) {
+        lastDeliveryIdRef.current = currentDelivery.id;
         trailHistoryRef.current = [];
       }
-
-      const pts = hitPointsRef.current;
-      if (pts && pts.length > 1) {
-        const elapsed = (performance.now() - hitStartPerfRef.current) / 1000;
-        const idx = Math.min(pts.length - 1, Math.floor(elapsed * 60));
-        const p = pts[idx];
-
-        ball.visible = true;
-        shadow.visible = p.y < 18;
-        liveBallVisible.current = true;
-        ball.position.set(p.x, p.y, p.z);
-        ball.rotation.x -= delta * 34;
-        liveBallPos.copy(ball.position);
-
-        shadow.position.set(p.x, 0.025, p.z);
-        shadow.scale.setScalar(Math.max(0.35, 1.3 - p.y * 0.05));
-
+      // The simulation owns the ball; this only draws it
+      const { pos, bounces } = match.ball;
+      const x = pos.x * liveMatch.side;
+      const holder = match.holder >= 0 ? match.fielders[match.holder] : null;
+      if (holder) ball.position.set(holder.x * liveMatch.side, holder.role === 'keeper' ? 0.9 : 1.25, holder.z);
+      else ball.position.set(x, pos.y, pos.z);
+      ball.visible = true;
+      liveBallVisible.current = true;
+      liveBallPos.copy(ball.position);
+      if (phase !== 'paused' && !holder) {
+        ball.rotation.x += delta * (match.contact ? -34 : 28);
+        ball.rotation.z += delta * currentDelivery.swingAccelX * 14;
         trailHistoryRef.current.unshift(ball.position.clone());
         if (trailHistoryRef.current.length > TRAIL_COUNT) trailHistoryRef.current.pop();
-        const mat = trail.material as THREE.MeshBasicMaterial;
-        mat.color.set(lastOutcome.isSix ? '#fbbf24' : lastOutcome.isBoundary ? '#34d399' : '#f8fafc');
-        updateTrail(trail, trailHistoryRef.current, dummy, lastOutcome.isSix ? 1.3 : 0.88);
-        publishDebug({ ballInFlightIdx: idx, ballTotalPts: pts.length });
       }
+      shadow.visible = ball.position.y < 18;
+      shadow.position.set(ball.position.x, 0.025, ball.position.z);
+      shadow.scale.setScalar(Math.max(0.35, 1.25 - ball.position.y * 0.08));
+      marker.visible = showTrajectoryGuide && bounces === 0 && !match.contact;
+      if (marker.visible) marker.position.set(currentDelivery.bounceX * liveMatch.side, 0.024, currentDelivery.bounceZ);
+      (trail.material as THREE.MeshBasicMaterial).color.set(lastOutcome?.isSix ? '#fbbf24' : lastOutcome?.isBoundary ? '#34d399' : '#f8fafc');
+      if (holder) trail.visible = false;
+      else updateTrail(trail, trailHistoryRef.current, dummy, match.contact ? 0.88 : 0.62);
+      const sweet = match.swing ? batPose(match.swing, match.time).sweet : null;
+      publishDebug({
+        ballTime: +match.time.toFixed(3),
+        contact: match.contact ? { ...match.contact.pos, edge: match.contact.edge } : null,
+        batSweet: sweet,
+        running: match.runs, dead: match.dead,
+        frontFoot: liveMatch.frontFoot, heelZ: liveMatch.heelZ, noBall: currentDelivery.isNoBall,
+      });
       return;
     }
 

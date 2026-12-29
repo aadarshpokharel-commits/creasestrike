@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { FIELDER_SPOTS, PHYSICS, PITCH } from '@creasestrike/shared';
+import { liveMatch } from '../match/liveMatch';
 import { useGameStore } from '../../stores/gameStore';
 
 /**
@@ -459,7 +460,8 @@ function Bowler() {
   const prevPhaseRef = useRef('');
 
   useFrame((state) => {
-    const { phase, ballElapsedSec } = useGameStore.getState();
+    const { phase } = useGameStore.getState();
+    const ballElapsedSec = liveMatch.ball?.time ?? 0;
     const root = rootRef.current;
     const armR = armRightRef.current;
     const armL = armLeftRef.current;

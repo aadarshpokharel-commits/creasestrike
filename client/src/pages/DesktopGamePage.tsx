@@ -1,14 +1,6 @@
-import { timeToRelease, type ReleaseEvent } from '../game/bowler/BowlerController';
-import { awaitRelease } from '../game/bowler/releaseSignal';
-import { useCallback, useEffect, useRef } from 'react';
-import {
-  PHYSICS,
-  calculateShotOutcome,
-  createDeliverySpec,
-  resolveMissOutcome,
-  type DeliverySpec,
-  type SwingEvent,
-} from '@creasestrike/shared';
+import { useCallback, useEffect } from 'react';
+import type { SwingEvent } from '@creasestrike/shared';
+import { liveMatch, toSimSwing } from '../game/match/liveMatch';
 import { CricketGameCanvas } from '../game/scenes/CricketGameCanvas';
 import { MainMenu } from '../components/MainMenu';
 import { ConnectionModal } from '../components/ConnectionModal';
@@ -30,21 +22,6 @@ export function DesktopGamePage() {
   const setActiveModal = useGameStore((s) => s.setActiveModal);
   const startMatch = useGameStore((s) => s.startMatch);
   const resetToMenu = useGameStore((s) => s.resetToMenu);
-
-  const timersRef = useRef<number[]>([]);
-  const swungThisBallRef = useRef(false);
-  const deliverySeqRef = useRef(0);
-
-  const clearAllTimers = useCallback(() => {
-    timersRef.current.forEach((id) => window.clearTimeout(id));
-    timersRef.current = [];
-  }, []);
-
-  const schedule = useCallback((fn: () => void, ms: number) => {
-    const id = window.setTimeout(fn, ms);
-    timersRef.current.push(id);
-    return id;
-  }, []);
 
   // Create or recreate a Socket.IO session
   const createSession = useCallback(() => {
@@ -73,157 +50,19 @@ export function DesktopGamePage() {
   }, []);
 
   // Unified swing handler for phone motion, touch, keyboard, and mouse clicks
-  const handleSwing = useCallback(
-    (swing: SwingEvent) => {
-      const store = useGameStore.getState();
-      if (store.phase !== 'delivery' && store.phase !== 'runup') return;
-      if (swungThisBallRef.current) return;
-
-      audioEngine.unlock();
-      audioEngine.playSwingWhoosh(swing.intensity);
-      store.triggerSwingVisual(swing);
-
-      if (store.phase !== 'delivery' || !store.currentDelivery) {
-        // Swung way too early during run-up — visual only
-        return;
-      }
-
-      swungThisBallRef.current = true;
-      clearAllTimers();
-
-      const delivery = store.currentDelivery;
-      const elapsedSec = Math.max(0, (performance.now() - store.ballReleasedAt) / 1000);
-      const outcome = calculateShotOutcome(delivery, swing, elapsedSec);
-
-      store.recordOutcome(outcome);
-
-      // Audio feedback
-      if (outcome.contact) {
-        audioEngine.playBatHit(outcome.shotPower, outcome.timing === 'perfect');
-        if (outcome.isSix) {
-          schedule(() => audioEngine.playSixCelebration(), 260);
-        } else if (outcome.isBoundary) {
-          schedule(() => audioEngine.playBoundaryCelebration(), 260);
-        } else if (outcome.isWicket) {
-          schedule(() => audioEngine.playCrowdCheer(0.5, 1.5), 400);
-        } else if (outcome.runs >= 2) {
-          schedule(() => audioEngine.playCrowdCheer(0.4, 1.4), 350);
-        }
-      } else if (outcome.wicketType === 'bowled') {
-        audioEngine.playWicket();
-      }
-
-      // Broadcast outcome & updated score to connected mobile controller
-      const socket = getSocket();
-      const sessionId = store.session?.sessionId;
-      if (sessionId && socket.connected) {
-        socket.emit('shot-result', { sessionId, outcome });
-        const latestScore = useGameStore.getState().score;
-        socket.emit('score-update', { sessionId, score: latestScore });
-      }
-
-      // Transition after ball animation completes
-      const waitMs = outcome.isSix ? 3100 : outcome.isBoundary ? 2500 : outcome.contact ? 2100 : 1750;
-      schedule(() => {
-        const cur = useGameStore.getState();
-        if (cur.phase === 'ball_in_play' || cur.phase === 'outcome') {
-          cur.finishOrNextBall();
-          if (useGameStore.getState().phase === 'game_over' && sessionId && socket.connected) {
-            socket.emit('game-over', { sessionId, score: useGameStore.getState().score });
-          }
-        }
-      }, waitMs);
-    },
-    [clearAllTimers, schedule],
-  );
-
-  // Trigger a delivery sequence (run-up -> release -> miss guard)
-  const triggerBowl = useCallback(() => {
+  const handleSwing = useCallback((event: SwingEvent) => {
     const store = useGameStore.getState();
-    if (store.phase !== 'ready') return;
-    clearAllTimers();
-    swungThisBallRef.current = false;
-    store.startRunup();
+    const ball = liveMatch.ball;
+    // One stroke per ball. A swing during the run-up is only a practice swish.
+    if (store.phase === 'delivery' ? !ball?.play(toSimSwing(event, liveMatch.side)) : store.phase !== 'runup') return;
+    audioEngine.unlock();
+    audioEngine.playSwingWhoosh(event.intensity);
+    store.triggerSwingVisual(event);
+  }, []);
 
-    // The bowler's hand decides when and where the ball starts. `hand` is null only if the model never loaded.
-    const release = (hand: ReleaseEvent | null) => {
-      const cur = useGameStore.getState();
-      if (cur.phase !== 'runup') return;
-      clearAllTimers();
-      awaitRelease(null);
-      const lateMs = (hand?.lateBy ?? 0) * 1000;
-
-      const practiceType =
-        cur.mode === 'practice' && cur.settings.practiceDeliveryType !== 'random'
-          ? cur.settings.practiceDeliveryType
-          : undefined;
-
-      const delivery: DeliverySpec = createDeliverySpec({
-        id: `d-${++deliverySeqRef.current}-${Date.now()}`,
-        type: practiceType,
-        difficulty: cur.settings.difficulty,
-        overrideSpeedKmh: cur.mode === 'practice' ? cur.settings.practiceSpeedKmh : undefined,
-        isFreeHit: cur.score.nextBallFreeHit,
-        allowExtras: cur.mode !== 'practice',
-        releasePos: hand ? { x: hand.position.x, y: hand.position.y, z: hand.position.z } : undefined,
-        releasedAt: Date.now() - lateMs,
-      });
-
-      audioEngine.playBowlRelease();
-      cur.releaseDelivery(delivery, performance.now() - lateMs);
-
-      const socket = getSocket();
-      if (cur.session?.sessionId && socket.connected) {
-        socket.emit('ball-delivered', { sessionId: cur.session.sessionId, delivery });
-      }
-
-      // If player doesn't swing within contact window past arrival -> miss / bowled
-      const missDelayMs = Math.round(delivery.arrivalTimeSec * 1000 + PHYSICS.CONTACT_WINDOW_MS + 110);
-      schedule(() => {
-        const latest = useGameStore.getState();
-        if (latest.phase === 'delivery' && !swungThisBallRef.current) {
-          swungThisBallRef.current = true;
-          const miss = resolveMissOutcome(delivery, 999, 'keyboard');
-          latest.recordOutcome(miss);
-          if (miss.wicketType === 'bowled') {
-            audioEngine.playWicket();
-          }
-          if (latest.session?.sessionId && socket.connected) {
-            socket.emit('shot-result', { sessionId: latest.session.sessionId, outcome: miss });
-            socket.emit('score-update', {
-              sessionId: latest.session.sessionId,
-              score: useGameStore.getState().score,
-            });
-          }
-          schedule(() => {
-            const post = useGameStore.getState();
-            if (post.phase === 'outcome') {
-              post.finishOrNextBall();
-              if (useGameStore.getState().phase === 'game_over' && post.session?.sessionId && socket.connected) {
-                socket.emit('game-over', {
-                  sessionId: post.session.sessionId,
-                  score: useGameStore.getState().score,
-                });
-              }
-            }
-          }, 1750);
-        }
-      }, missDelayMs);
-    };
-    awaitRelease(release);
-    schedule(() => release(null), (timeToRelease() + 1.2) * 1000);
-  }, [clearAllTimers, schedule]);
-
-  // Auto-bowl shortly after entering `ready` phase
-  useEffect(() => {
-    if (phase !== 'ready') return;
-    const id = window.setTimeout(() => {
-      if (useGameStore.getState().phase === 'ready') {
-        triggerBowl();
-      }
-    }, 1050);
-    return () => window.clearTimeout(id);
-  }, [phase, triggerBowl]);
+  const bowlNow = useCallback(() => {
+    liveMatch.bowlNow = true;
+  }, []);
 
   // Sync audio engine config
   useEffect(() => {
@@ -357,7 +196,6 @@ export function DesktopGamePage() {
       if (e.code === 'KeyP' || (e.code === 'Escape' && store.activeModal === 'none')) {
         if (store.phase === 'paused') store.resumeGame();
         else if (['ready', 'runup', 'delivery', 'ball_in_play', 'outcome'].includes(store.phase)) {
-          clearAllTimers();
           store.pauseGame();
         }
         return;
@@ -374,27 +212,23 @@ export function DesktopGamePage() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [clearAllTimers, handleSwing]);
+  }, [handleSwing]);
 
   // Pause safely when tab loses visibility during active gameplay
   useEffect(() => {
     const onVisibility = () => {
       if (document.hidden) {
         const st = useGameStore.getState();
-        if (st.phase === 'delivery' || st.phase === 'runup') {
-          clearAllTimers();
-          st.pauseGame();
-        }
+        if (['ready', 'runup', 'delivery', 'ball_in_play', 'outcome'].includes(st.phase)) st.pauseGame();
       }
     };
     document.addEventListener('visibilitychange', onVisibility);
     return () => document.removeEventListener('visibilitychange', onVisibility);
-  }, [clearAllTimers]);
+  }, []);
 
-  useEffect(() => clearAllTimers, [clearAllTimers]);
-
-  const handleSwingButton = (dir: 'left' | 'straight' | 'right' | 'up' | 'down' | 'cut' | 'late_cut') => {
+  const handleSwingButton = (dir: 'pull' | 'left' | 'straight' | 'right' | 'up' | 'down' | 'cut' | 'late_cut') => {
     const keyMap = {
+      pull: 'KeyQ',
       left: 'KeyA',
       straight: 'Space',
       right: 'KeyD',
@@ -421,7 +255,6 @@ export function DesktopGamePage() {
             startMatch(m, true);
           }}
           onPlayKeyboard={(m) => {
-            clearAllTimers();
             startMatch(m, false);
           }}
         />
@@ -434,9 +267,8 @@ export function DesktopGamePage() {
             if (!useGameStore.getState().session) createSession();
             setActiveModal('connection');
           }}
-          onManualBowl={triggerBowl}
+          onManualBowl={bowlNow}
           onReturnMenu={() => {
-            clearAllTimers();
             resetToMenu();
           }}
           onSwingClick={handleSwingButton}
@@ -447,11 +279,9 @@ export function DesktopGamePage() {
       {phase === 'paused' && (
         <PauseOverlay
           onRestart={() => {
-            clearAllTimers();
             startMatch(useGameStore.getState().mode, false);
           }}
           onMenu={() => {
-            clearAllTimers();
             resetToMenu();
           }}
         />
@@ -461,11 +291,9 @@ export function DesktopGamePage() {
       {phase === 'game_over' && (
         <ResultsScreen
           onPlayAgain={() => {
-            clearAllTimers();
             startMatch(useGameStore.getState().mode, false);
           }}
           onReturnMenu={() => {
-            clearAllTimers();
             resetToMenu();
           }}
         />
@@ -494,7 +322,6 @@ export function DesktopGamePage() {
         onClose={() => setActiveModal('none')}
         onPlayFixture={(fixtureId) => {
           setActiveModal('none');
-          clearAllTimers();
           startMatch('tournament', false, fixtureId);
         }}
       />

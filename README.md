@@ -6,11 +6,13 @@ Built with React, TypeScript, Three.js (React Three Fiber), Node.js, Express and
 
 ![The fast bowler gathering, striding and releasing the ball](docs/images/bowler-action.jpg)
 
-**Status: in development.** It is playable, but the match is not yet a full simulation. See [Known limitations](#known-limitations).
+**Status: in development.** Full matches can be played, with contact, fielding and scoring decided by one simulation. Several characters are still placeholders. See [Known limitations](#known-limitations).
 
 ## What works
 
-- **Batting:** first-person view, eight shots, and early, good, perfect and late timing.
+- **Batting:** first-person view and eight shots. The ball is hit only if the bat you see meets it, and where on the bat and when decide its speed and direction. Edges carry to the keeper.
+- **Fielding:** nine fielders, a keeper and the bowler chase, catch, drop, stop and throw. The batters run while they do.
+- **Rules:** bowled, caught, LBW and run out; wides, no-balls, free hits, byes and leg byes; strike rotation, overs and innings. Every run comes from something that happened on the field. No-balls are judged from the bowler's front foot.
 - **Bowling:** 12 delivery types that vary in speed, length, line, swing and seam movement.
 - **Fast bowler:** a rigged, textured 3D character with eight animation clips. The ball starts from his hand at the release frame. See the [bowler guide](docs/BOWLER.md).
 - **Ball flight:** gravity, bounce, swing and seam before the bat; gravity, air drag, bounce and friction after it.
@@ -87,33 +89,33 @@ Set the server variables in your shell; the server does not read a `.env` file. 
 
 ```bash
 npm run typecheck   # shared, server and client
-npm test            # 23 unit tests
+npm test            # 40 tests
 npm run build       # production build
 npm start           # serve the built game on port 3001
 ```
 
-The tests cover ball flight, shots, scoring, swing detection and the bowler's timing. The server and full matches have no automated tests.
+The tests cover ball flight, bat contact, fielding, the laws, 300 complete simulated innings, pausing, swing detection and the bowler's timing. The server has no automated tests. To print the balance of each shot and timing, run `npx tsx shared/src/__tests__/balance.mts`.
 
 To host the game, run `npm run build` and `npm start` behind an HTTPS proxy that supports WebSockets.
 
 ## Known limitations
 
-- **Fielders do not stop the ball or affect runs.** Runs come from how far the ball travels. A badly timed high shot is out caught if it lands near a fielder, but nobody actually catches it.
-- **Contact depends on timing only.** Where the bat is does not matter yet, so well-timed attacking shots almost always reach the boundary.
-- **Wides and no-balls are random.** They are not judged from the ball or the bowler's foot.
-- **Some dismissals never happen:** LBW and run out. There are also no byes.
-- **Pausing after the last ball** can let an extra ball be bowled.
+- **Running is automatic.** The batters decide when to run; you cannot call or refuse a run.
+- **No stumpings or overthrows.** The keeper stands back, as for fast bowling.
+- **You choose the shot, not the exact line.** The batter aims at the line seen just before the swing, so late movement can still beat the bat.
+- **The ball travels at about two thirds of the speed shown,** and is drawn a little larger than life, to give time to react.
+- **Fielders have no throwing or diving animations.** They run, gather and catch with the placeholder's basic clips.
 - **If the desktop page reconnects,** a paired phone must be paired again.
 - **Other players are placeholders.** The umpire, keeper and fielders are still mannequins, and the first-person bat has no hands. The umpire signals only "out".
-- **Stumps break with a scripted animation.** The Rapier physics library is loaded but does not drive them.
+- **Broken stumps use a scripted animation,** aimed by where and how fast the ball hit. The Rapier physics library is loaded but does not drive them.
 
-The [audit and plan](docs/AUDIT_AND_PLAN.md) has the measurements and the planned fixes. It was written before the new bowler was added.
+The [audit and plan](docs/AUDIT_AND_PLAN.md) has the measurements and the planned fixes. It describes the game as it was before the bowler and the match simulation were added.
 
 ## Project layout
 
 | Folder | Contents |
 |---|---|
-| `shared/` | Types, ball flight, shot rules and scoring |
+| `shared/` | Match simulation (`src/sim/`), delivery types, rules and scoring |
 | `server/` | Phone sessions, leaderboard and static hosting |
 | `client/` | The 3D game, menus and phone controller |
 | `tools/bowler/` | Blender scripts that build the bowler |

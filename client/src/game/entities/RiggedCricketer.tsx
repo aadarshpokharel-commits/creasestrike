@@ -3,10 +3,11 @@ import { useFrame } from '@react-three/fiber';
 import { useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
 import { clone as skeletonClone } from 'three/examples/jsm/utils/SkeletonUtils.js';
-import { FIELDER_SPOTS, PHYSICS, PITCH } from '@creasestrike/shared';
+import { FIELDER_SPOTS, KEEPER, PITCH } from '@creasestrike/shared';
 import { useGameStore } from '../../stores/gameStore';
 import { GameBowler } from '../bowler/GameBowler';
 import { liveRigState } from './liveRigState';
+import { liveMatch } from '../match/liveMatch';
 import {
   DEFAULT_MODEL_URL,
   TEAM_KIT_CONFIG,
@@ -490,10 +491,74 @@ function RiggedBatsman() {
   return <primitive object={rig.root} />;
 }
 
+/** Moves a figure towards where it should be and returns how fast it is going. */
+function follow(pos: THREE.Vector3, goal: { x: number; z: number }, dt: number, maxSpeed: number): number {
+  const dx = goal.x - pos.x;
+  const dz = goal.z - pos.z;
+  const d = Math.hypot(dx, dz);
+  if (d < 0.01 || dt <= 0) return 0;
+  const step = Math.min(d, maxSpeed * dt);
+  pos.x += (dx / d) * step;
+  pos.z += (dz / d) * step;
+  return step / dt;
+}
+
+/**
+ * The two batters when they are seen from the striker's eyes: the partner at the bowler's end, and the
+ * striker once they set off. Uses the project's existing figure.
+ */
+function RiggedRunner({ partner }: { partner: boolean }) {
+  const rig = useRiggedHuman('#f8fafc', '#cbd5e1');
+  const clipRef = useRef('');
+  const handedness = useGameStore((s) => s.settings.handedness);
+
+  useEffect(() => {
+    rig.root.updateMatrixWorld(true);
+    const helmet = buildCricketHelmetMesh();
+    const pads = [buildBattingPadMesh(), buildBattingPadMesh()];
+    attachToBone(getBone(rig.bones, 'Head'), helmet, [0, 0, 0]);
+    attachToBone(getBone(rig.bones, 'LeftLeg'), pads[0], [0, -0.02, 0]);
+    attachToBone(getBone(rig.bones, 'RightLeg'), pads[1], [0, -0.02, 0]);
+    return () => [helmet, ...pads].forEach((m) => m.removeFromParent());
+  }, [rig]);
+
+  useFrame((_state, delta) => {
+    const { phase } = useGameStore.getState();
+    if (phase === 'paused') return;
+    const sim = liveMatch.ball;
+    const side = handedness === 'left' ? -1 : 1;
+    const far = PITCH.BOWLER_CREASE_Z - 0.35;
+    const near = PITCH.STRIKER_CREASE_Z + 0.35;
+    // each run takes the pair to opposite ends
+    const swapped = sim ? sim.runs.completed % 2 === 1 : false;
+    const running = Boolean(sim?.runs.active) && !sim?.dead;
+    const atFar = partner !== swapped;
+    const from = atFar ? far : near;
+    const to = atFar ? near : far;
+    const p = sim?.runs.active ? sim.runProgress : 0;
+    // The one at the camera's end is the player, so hide the figure until it is clear of the view
+    const z = from + (to - from) * p;
+    rig.root.position.set(partner ? -1.25 : 1.1, 0, z); // clear of the bowler, who always comes over the same side
+    rig.root.visible = phase !== 'menu' && phase !== 'connecting' && z < near - 2.2;
+    rig.root.rotation.y = running ? (to > from ? 0 : Math.PI) : 0;
+    const clip = running ? 'run' : 'idle';
+    if (clip !== clipRef.current && rig.actions[clip]) {
+      rig.actions[clipRef.current]?.fadeOut(0.15);
+      rig.actions[clip].reset().fadeIn(0.15).play();
+      clipRef.current = clip;
+    }
+    rig.mixer.update(Math.min(delta, 0.05));
+  });
+
+  return <primitive object={rig.root} />;
+}
+
 /** REAL RIGGED WICKETKEEPER positioned cleanly behind/beside stumps out of the main camera sightline! */
 function RiggedWicketKeeper() {
   const cfg = TEAM_KIT_CONFIG.keeper;
   const rig = useRiggedHuman(cfg.kitColor, cfg.trimColor, cfg.url);
+  const clipRef = useRef('sneak_pose');
+  const handedness = useGameStore((s) => s.settings.handedness);
 
   useEffect(() => {
     rig.root.updateMatrixWorld(true);
@@ -522,12 +587,22 @@ function RiggedWicketKeeper() {
   }, [rig]);
 
   useFrame((_state, delta) => {
-    const { phase, lastOutcome } = useGameStore.getState();
-    rig.mixer.update(Math.min(delta, 0.05));
-    // Standing slightly wider & further back keeps camera sightline 100% clear!
-    const z = phase === 'outcome' && lastOutcome?.wicketType === 'stumped' ? PITCH.STRIKER_STUMPS_Z + 1.05 : PITCH.STRIKER_STUMPS_Z + 3.2;
-    rig.root.position.set(0.62, 0, z);
-    rig.root.rotation.set(0, Math.PI, 0);
+    if (useGameStore.getState().phase === 'paused') return;
+    const dt = Math.min(delta, 0.05);
+    const k = liveMatch.ball?.fielders[KEEPER];
+    const side = handedness === 'left' ? -1 : 1;
+    const goal = { x: (k?.x ?? 0.3) * side, z: k?.z ?? PITCH.STRIKER_STUMPS_Z + 3.2 };
+    const pos = rig.root.position;
+    if (pos.z === 0) pos.set(goal.x, 0, goal.z);
+    const running = follow(pos, goal, dt, k?.state === 'chase' ? 12 : 5) > 0.5;
+    const clip = running ? 'run' : 'sneak_pose';
+    if (clip !== clipRef.current && rig.actions[clip]) {
+      rig.actions[clipRef.current]?.fadeOut(0.15);
+      rig.actions[clip].reset().fadeIn(0.15).play();
+      clipRef.current = clip;
+    }
+    rig.mixer.update(dt);
+    rig.root.rotation.y = running && k?.target ? Math.atan2(goal.x - pos.x, goal.z - pos.z) : Math.PI;
   });
 
   return <primitive object={rig.root} />;
@@ -537,6 +612,7 @@ function RiggedWicketKeeper() {
 function RiggedFielder({ homeX, homeZ, index }: { homeX: number; homeZ: number; index: number }) {
   const cfg = TEAM_KIT_CONFIG.fielder;
   const rig = useRiggedHuman(cfg.kitColor, cfg.trimColor, cfg.url);
+  const handedness = useGameStore((s) => s.settings.handedness);
   const posRef = useRef(new THREE.Vector3(homeX, 0, homeZ));
   const clipRef = useRef('');
 
@@ -557,38 +633,19 @@ function RiggedFielder({ homeX, homeZ, index }: { homeX: number; homeZ: number; 
   useFrame((_state, delta) => {
     const dt = Math.min(delta, 0.05);
     const { phase, lastOutcome } = useGameStore.getState();
-
-    let targetX = homeX;
-    let targetZ = homeZ;
-    let speed = 5.5;
-    let catching = false;
-
-    if (phase === 'ball_in_play' && lastOutcome?.contact) {
-      const lp = lastOutcome.landingPos;
-      const d = Math.hypot(lp.x - homeX, lp.z - homeZ);
-      if (lastOutcome.caughtByFielderIndex === index || d < 24) {
-        targetX = lp.x;
-        targetZ = lp.z;
-        speed = lastOutcome.caughtByFielderIndex === index ? 11.5 : 8.5;
-        catching = lastOutcome.caughtByFielderIndex === index;
-      }
-    }
-
-    const dx = targetX - posRef.current.x;
-    const dz = targetZ - posRef.current.z;
-    const dist = Math.hypot(dx, dz);
-
-    let desired = 'idle';
-    if (dist > 0.4) {
-      desired = 'run';
-      const step = Math.min(dist, speed * dt);
-      posRef.current.x += (dx / dist) * step;
-      posRef.current.z += (dz / dist) * step;
-      rig.root.rotation.y = Math.atan2(dx, dz);
-    } else {
-      desired = catching ? 'agree' : 'idle';
-      rig.root.rotation.y = Math.atan2(-posRef.current.x, PITCH.STRIKER_CREASE_Z - posRef.current.z);
-    }
+    if (phase === 'paused') return;
+    const sim = liveMatch.ball?.fielders[index];
+    const side = handedness === 'left' ? -1 : 1;
+    const goal = { x: (sim?.x ?? homeX) * side, z: sim?.z ?? homeZ };
+    const pos = posRef.current;
+    // Between balls he jogs back to his mark; during play he is where the simulation has him
+    const speed = follow(pos, goal, dt, sim && sim.state !== 'idle' ? 14 : 8);
+    const caught = phase === 'outcome' && lastOutcome?.caughtByFielderIndex === index;
+    let desired = speed > 0.6 ? 'run' : caught ? 'agree' : 'idle';
+    if (!rig.actions[desired]) desired = 'idle';
+    rig.root.rotation.y = speed > 0.6
+      ? Math.atan2(goal.x - pos.x + (sim?.target ? sim.target.x * side - pos.x : 0), goal.z - pos.z + (sim?.target ? sim.target.z - pos.z : 0))
+      : Math.atan2(-pos.x, PITCH.STRIKER_CREASE_Z - pos.z);
 
     if (desired !== clipRef.current && rig.actions[desired]) {
       rig.actions[clipRef.current]?.fadeOut(0.2);
@@ -597,7 +654,7 @@ function RiggedFielder({ homeX, homeZ, index }: { homeX: number; homeZ: number; 
     }
 
     rig.mixer.update(dt);
-    rig.root.position.set(posRef.current.x, 0, posRef.current.z);
+    rig.root.position.set(pos.x, 0, pos.z);
   });
 
   return <primitive object={rig.root} />;
@@ -648,6 +705,8 @@ export function RiggedCricketTeam() {
       <GameBowler />
       <RiggedUmpire />
       <RiggedWicketKeeper />
+      <RiggedRunner partner />
+      <RiggedRunner partner={false} />
       {FIELDER_SPOTS.map((f, i) => (
         <RiggedFielder key={f.name} homeX={f.x} homeZ={f.z} index={i} />
       ))}

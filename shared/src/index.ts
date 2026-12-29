@@ -3,3 +3,7 @@ export * from './constants/game.js';
 export * from './events/socket.js';
 export * from './physics/ballTrajectory.js';
 export * from './physics/shotEngine.js';
+export * from './sim/ball.js';
+export * from './sim/bat.js';
+export * from './sim/field.js';
+export * from './sim/matchBall.js';

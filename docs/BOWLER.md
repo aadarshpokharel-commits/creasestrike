@@ -52,7 +52,7 @@ bowler.current?.bowl({ x: 0.34, z: -8.99 }); // stands him so the ball leaves th
 
 `e.position` is where the ball was at the exact release time, whatever the frame rate. `e.lateBy` is how long ago that was; start the ball's clock that much earlier.
 
-In a match, `DesktopGamePage` waits for this event and builds the delivery from the hand's real position. If the model fails to load, a timer releases the ball from a nominal point so play can continue.
+In a match, `MatchDirector` waits for this event and builds the delivery from the hand's real position. If the model fails to load, a timer releases the ball from a nominal point so play can continue.
 
 ## Rebuilding
 
@@ -76,4 +76,4 @@ Then run `node tools/bowler/check_glb.mjs`. `sheet.py` and `preview.py` render i
 - The animation is hand-authored, not motion capture.
 - The sleeve bunches slightly at the shoulder when the arm is fully overhead.
 - Between balls the bowler walks back for as long as the match allows, then is placed at his mark.
-- A no-ball does not yet show the front foot over the line.
+- On a no-ball he really does land over the line: the call is made from his front heel at release. The overstep is only a few centimetres, so it is hard to see from the batting end.

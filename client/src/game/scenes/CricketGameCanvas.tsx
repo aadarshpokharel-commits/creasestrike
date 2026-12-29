@@ -9,6 +9,7 @@ import { FirstPersonBat } from '../entities/FirstPersonBat';
 import { Wickets } from '../entities/Wickets';
 import { CricketBall } from '../entities/CricketBall';
 import { CameraController } from '../camera/CameraController';
+import { MatchDirector } from '../match/MatchDirector';
 import { useGameStore } from '../../stores/gameStore';
 
 const DPR_BY_QUALITY: Record<GraphicsQuality, [number, number]> = {
@@ -47,7 +48,7 @@ class WebGLErrorBoundary extends React.Component<
 }
 
 export function CricketGameCanvas() {
-  const stumpsBroken = useGameStore((s) => s.stumpsBroken);
+  const stumpsBreak = useGameStore((s) => s.stumpsBreak);
   const graphicsQuality = useGameStore((s) => s.settings.graphicsQuality);
   const lightingPreset = useGameStore((s) => s.settings.lightingPreset);
 
@@ -69,14 +70,16 @@ export function CricketGameCanvas() {
         >
           <BroadcastEnvironment lightingPreset={lightingPreset} />
           <StadiumScene />
-          <Wickets z={PITCH.BOWLER_STUMPS_Z} broken={false} />
-          <Wickets z={PITCH.STRIKER_STUMPS_Z} broken={stumpsBroken} />
+          <Wickets z={PITCH.BOWLER_STUMPS_Z} hit={stumpsBreak?.end === 'bowler' ? stumpsBreak : null} />
+          <Wickets z={PITCH.STRIKER_STUMPS_Z} hit={stumpsBreak?.end === 'striker' ? stumpsBreak : null} />
           <Suspense fallback={null}>
             <RiggedCricketTeam />
           </Suspense>
+          {/* The clock runs first, then the camera, then everything drawn from them */}
+          <MatchDirector />
+          <CameraController />
           <FirstPersonBat />
           <CricketBall />
-          <CameraController />
           <BroadcastPostFX quality={graphicsQuality} />
         </Canvas>
       </div>

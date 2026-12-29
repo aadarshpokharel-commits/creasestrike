@@ -3,6 +3,7 @@ import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { useGameStore } from '../../stores/gameStore';
 import { liveBallPos, liveBallVisible } from '../entities/CricketBall';
+import { liveMatch } from '../match/liveMatch';
 
 /**
  * TRUE FIRST-PERSON BATTING CAMERA.
@@ -16,38 +17,56 @@ export function CameraController() {
   const targetLook = useRef(new THREE.Vector3(0.0, 1.28, -14.0));
   const currentLook = useRef(new THREE.Vector3(0.0, 1.28, -14.0));
 
+  const bowledFor = useRef(0);
+
   useFrame((state, delta) => {
     const dt = Math.min(delta, 0.05);
     const { phase, lastOutcome, activeSwing, settings } = useGameStore.getState();
     const sens = settings.cameraSensitivity;
     const t = state.clock.elapsedTime;
+    if (phase === 'paused') return;
+
+    // Bowled: turn round and look at the stumps
+    bowledFor.current = phase === 'outcome' && lastOutcome?.wicketType === 'bowled' ? bowledFor.current + dt : 0;
+    const lookingBack = bowledFor.current > 0.12;
+    const turned = lookingBack !== liveMatch.lookingBack;
+    liveMatch.lookingBack = lookingBack;
 
     if (phase === 'menu' || phase === 'connecting') {
       // Wide majestic first-person stadium vista from right at the batting crease!
       const sway = Math.sin(t * 0.18) * 1.4 * sens;
       targetPos.current.set(sway, 2.05 + Math.sin(t * 0.26) * 0.12, 10.2);
       targetLook.current.set(0, 2.0, -24);
-    } else if (phase === 'ball_in_play' && liveBallVisible.current && lastOutcome?.contact) {
+    } else if ((phase === 'ball_in_play' || (phase === 'outcome' && lastOutcome?.wicketType !== 'bowled')) && liveBallVisible.current && liveMatch.ball?.contact) {
       // First-person head-turn tracking the struck cricket ball cleanly across the oval (no orbiting behind player!)
-      targetPos.current.set(0.0, 1.72, 9.05);
-      const lx = THREE.MathUtils.clamp(liveBallPos.x * 0.72 * sens, -34, 34);
-      const ly = THREE.MathUtils.clamp(1.25 + liveBallPos.y * 0.55, 0.9, 18);
-      const lz = Math.min(-8, liveBallPos.z * 0.85);
-      targetLook.current.set(lx, ly, lz);
+      targetPos.current.set(0.0, 1.72, 9.45);
+      // Turn the head after the ball: as far as square of the wicket, never right round
+      const dx = liveBallPos.x;
+      const dz = liveBallPos.z - 9.45;
+      const yaw = THREE.MathUtils.clamp(Math.atan2(dx, -dz), -1.75, 1.75);
+      const away = Math.max(6, Math.hypot(dx, dz));
+      const pitch = THREE.MathUtils.clamp(Math.atan2(liveBallPos.y - 1.72, away), -0.22, 0.6);
+      targetLook.current.set(Math.sin(yaw) * 20, 1.72 + Math.tan(pitch) * 20, 9.45 - Math.cos(yaw) * 20);
     } else if (phase === 'delivery') {
       // Locked razor-sharp eye-height batting gaze subtly tracking the incoming ball!
-      const trackX = liveBallVisible.current ? THREE.MathUtils.clamp(liveBallPos.x * 0.18, -0.35, 0.35) : 0;
-      const trackY = liveBallVisible.current ? THREE.MathUtils.clamp(1.18 + liveBallPos.y * 0.08, 1.0, 1.45) : 1.22;
-      targetPos.current.set(0.0, 1.66, 9.05);
-      targetLook.current.set(trackX, trackY, -12.0);
+      // Eyes follow the ball down onto the bat, then come back up once it has gone past
+      targetPos.current.set(0.0, 1.66, 9.45);
+      const z = liveBallPos.z;
+      const follow = z < 8.6 ? THREE.MathUtils.smoothstep(z, -3, 5) * 0.85 : 0;
+      const pitch = Math.atan2(liveBallPos.y - 1.66, Math.max(0.7, 9.45 - z)) * follow - 0.02 * (1 - follow);
+      const yaw = THREE.MathUtils.clamp(Math.atan2(liveBallPos.x, Math.max(1.5, 9.45 - z)), -0.4, 0.4) * follow;
+      targetLook.current.set(Math.sin(yaw) * 20, 1.66 + Math.tan(pitch) * 20, 9.45 - Math.cos(yaw) * 20);
+    } else if (lookingBack) {
+      targetPos.current.set(0.35, 1.62, 8.1);
+      targetLook.current.set(0, 0.62, 10.6);
     } else if (phase === 'outcome' && lastOutcome?.isWicket) {
       // Subtle shocked look toward stumps/bowler celebrating!
-      targetPos.current.set(0.0, 1.56, 9.15);
+      targetPos.current.set(0.0, 1.6, 9.45);
       targetLook.current.set(0.0, 1.15, -10.5);
     } else {
       // Natural standing eye height at the batting crease looking straight at the bowler
       const microBreath = Math.sin(t * 2.1) * 0.012;
-      targetPos.current.set(0.0, 1.66 + microBreath, 9.15);
+      targetPos.current.set(0.0, 1.66 + microBreath, 9.45);
       targetLook.current.set(0.0, 1.26, -14.0);
     }
 
@@ -56,12 +75,17 @@ export function CameraController() {
       const elapsed = (performance.now() - activeSwing.triggeredAt) / 1000;
       if (elapsed < 0.35) {
         const kick = Math.sin((elapsed / 0.35) * Math.PI) * 0.09 * sens;
-        targetLook.current.x += Math.sin((activeSwing.event.angleDeg * Math.PI) / 180) * kick * 8;
+        targetLook.current.x += Math.sin((activeSwing.event.angleDeg * Math.PI) / 180) * (activeSwing.event.source === 'motion' || activeSwing.event.source === 'touch' ? 1 : liveMatch.side) * kick * 8;
         targetPos.current.z -= kick * 0.45;
       }
     }
 
-    const damp = (phase === 'ball_in_play' ? 5.2 : 4.2) * Math.max(0.5, sens);
+    if (turned) {
+      // the view swings through half a circle, so cut to it
+      camera.position.copy(targetPos.current);
+      currentLook.current.copy(targetLook.current);
+    }
+    const damp = (phase === 'delivery' ? 18 : phase === 'ball_in_play' ? 6 : 4.2) * Math.max(0.5, sens);
     camera.position.lerp(targetPos.current, 1 - Math.exp(-damp * dt));
     currentLook.current.lerp(targetLook.current, 1 - Math.exp(-damp * dt));
     camera.lookAt(currentLook.current);

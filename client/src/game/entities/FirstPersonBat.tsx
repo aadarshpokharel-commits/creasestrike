@@ -2,7 +2,9 @@ import { useEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { useGameStore } from '../../stores/gameStore';
-import { liveRigState } from './RiggedCricketer';
+import { batPose } from '@creasestrike/shared';
+import { liveMatch } from '../match/liveMatch';
+import { liveRigState } from './liveRigState';
 
 /** High-resolution English willow texture with subtle grain + original STRIKE X / CS back graphic */
 function createBatFaceTexture(): THREE.CanvasTexture {
@@ -175,7 +177,7 @@ export function FirstPersonBat() {
   );
 
   // Reusable math objects for zero-GC 60 FPS frame updates
-  const fwd = useMemo(() => new THREE.Vector3(), []);
+  const world = useMemo(() => ({ pos: new THREE.Vector3(), quat: new THREE.Quaternion(), x: new THREE.Vector3(), y: new THREE.Vector3(), z: new THREE.Vector3(), m: new THREE.Matrix4(), restQuat: new THREE.Quaternion() }), []);
   const tmpQuat = useMemo(() => new THREE.Quaternion(), []);
 
   useFrame((state) => {
@@ -188,13 +190,12 @@ export function FirstPersonBat() {
 
     // Hide bat cleanly during the orbiting main menu if desired — OR keep it subtly lowered for hero vibe
     const isMenu = phase === 'menu' || phase === 'connecting';
-    root.visible = !isMenu;
+    root.visible = !isMenu && !liveMatch.lookingBack;
     if (isMenu) return;
 
     // Lock root directly to camera world transform (true FPS viewmodel!)
     root.position.copy(camera.position);
     root.quaternion.copy(camera.quaternion);
-    void fwd;
 
     // Resting stance framing matches reference image closely:
     // Upright sculpted cricket bat in lower-right foreground, blade facing player's view showing rich STRIKE sticker!
@@ -217,7 +218,9 @@ export function FirstPersonBat() {
     let swingActive = false;
     let swingProg = 0;
 
-    if (activeSwing) {
+    // A practice swish in the run-up has no ball to meet, so it stays a camera-space flourish
+    const plan = liveMatch.ball?.swing ?? null;
+    if (activeSwing && !plan) {
       const elapsed = (performance.now() - activeSwing.triggeredAt) / 1000;
       const dur = 0.56;
       if (elapsed < dur) {
@@ -275,6 +278,34 @@ export function FirstPersonBat() {
 
     sg.position.set(posX, posY, posZ);
     sg.rotation.set(rotX, rotY, rotZ);
+    sg.scale.setScalar(0.68);
+
+    // Playing a stroke: put the bat exactly where the simulation has it, so the visible blade is what meets the ball
+    if (plan && liveMatch.ball) {
+      const now = liveMatch.ball.time;
+      const into = THREE.MathUtils.smoothstep(now, plan.pressedAt, Math.max(plan.pressedAt + 0.02, plan.hitAt - 0.035));
+      const outOf = THREE.MathUtils.smoothstep(now, plan.hitAt + 0.28, plan.hitAt + 0.75);
+      const w = into * (1 - outOf);
+      swingActive = w > 0.5;
+      swingProg = w;
+      if (w > 0) {
+        const pose = batPose(plan, now);
+        const side = liveMatch.side;
+        world.y.set(-pose.toToe.x * side, -pose.toToe.y, -pose.toToe.z);
+        world.z.set(-pose.face.x * side, -pose.face.y, -pose.face.z);
+        world.x.crossVectors(world.y, world.z);
+        world.quat.setFromRotationMatrix(world.m.makeBasis(world.x, world.y, world.z));
+        // the sweet spot is 4 cm below the middle of this mesh
+        world.pos.set(pose.sweet.x * side, pose.sweet.y, pose.sweet.z).addScaledVector(world.y, 0.04);
+        // express it relative to the camera, which the group follows
+        world.restQuat.copy(root.quaternion).invert();
+        world.pos.sub(root.position).applyQuaternion(world.restQuat);
+        world.quat.premultiply(world.restQuat);
+        sg.position.lerp(world.pos, w);
+        sg.quaternion.slerp(world.quat, w);
+        sg.scale.setScalar(0.68 + 0.32 * w);
+      }
+    }
 
     // Export real world-space blade coordinates for swept bat-ball collision telemetry!
     root.updateMatrixWorld(true);

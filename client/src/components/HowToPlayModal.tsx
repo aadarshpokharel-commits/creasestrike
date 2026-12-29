@@ -64,7 +64,7 @@ export function HowToPlayModal({ open, onClose }: { open: boolean; onClose: () =
       {tab === 'timing' && (
         <div className="space-y-4 text-xs leading-relaxed text-slate-300">
           <p>
-            Timing determines exit speed, elevation, and whether you clear the boundary rope or pop up a catch:
+            The bat has to meet the ball. Early swings lift it, late swings hit it down, and the wrong shot for the line misses:
           </p>
           <div className="rounded-2xl border border-white/10 bg-slate-950/60 p-4">
             <div className="flex h-6 w-full overflow-hidden rounded-full text-[10px] font-extrabold uppercase text-slate-950">
@@ -92,15 +92,15 @@ export function HowToPlayModal({ open, onClose }: { open: boolean; onClose: () =
         <div className="grid grid-cols-1 gap-2.5 text-xs text-slate-300 sm:grid-cols-2">
           <div className="rounded-xl border border-white/10 bg-slate-950/60 p-3">
             <strong className="text-emerald-300">Runs & Boundaries</strong>
-            <p className="mt-1">0 (dot), 1, 2, 3 runs based on hit distance. Past the rope after bouncing = <strong>4</strong>. Clears the rope on the full = <strong>6</strong>.</p>
+            <p className="mt-1">The batters run while fielders chase, gather and throw, so finding the gaps matters. Past the rope after bouncing = <strong>4</strong>. Clears the rope on the full = <strong>6</strong>.</p>
           </div>
           <div className="rounded-xl border border-white/10 bg-slate-950/60 p-3">
             <strong className="text-amber-300">Extras (Wides & No-Balls)</strong>
-            <p className="mt-1">Wides & No-Balls award <strong>+1 extra</strong> and do NOT count as legal balls. No-Balls grant a <strong>Free Hit</strong> next delivery (safe from bowled/caught).</p>
+            <p className="mt-1">A <strong>wide</strong> passes out of reach; a <strong>no-ball</strong> is a front foot over the crease. Each gives <strong>+1</strong> and is bowled again. After a no-ball comes a <strong>Free Hit</strong>: only a run out counts. Byes and leg byes count too.</p>
           </div>
           <div className="rounded-xl border border-white/10 bg-slate-950/60 p-3">
             <strong className="text-red-300">Wickets & Dismissals</strong>
-            <p className="mt-1"><strong>Bowled</strong> only when the ball physically hits the stumps. <strong>Caught</strong> only when an aerial mishit lands near a real fielder. <strong>Stumped</strong> on wildly early swings to wide slower balls.</p>
+            <p className="mt-1"><strong>Bowled</strong> only when the ball physically hits the stumps. <strong>Caught</strong> when a fielder reaches it before it bounces. <strong>LBW</strong> when it hits the pads in line and was hitting the stumps. <strong>Run out</strong> when the throw beats the batter.</p>
           </div>
           <div className="rounded-xl border border-white/10 bg-slate-950/60 p-3">
             <strong className="text-sky-300">Over Progression</strong>

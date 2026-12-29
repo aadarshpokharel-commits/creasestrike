@@ -3,10 +3,11 @@ import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { PITCH } from '@creasestrike/shared';
 import { stumpPhysics, type RigidBodyState } from '../physics/rapierStumps';
+import type { StumpsBreak } from '../../stores/gameStore';
 
 interface WicketsProps {
   z: number;
-  broken?: boolean;
+  hit?: StumpsBreak | null;
 }
 
 function createAshWoodTexture(): THREE.CanvasTexture {
@@ -25,7 +26,8 @@ function createAshWoodTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-export function Wickets({ z, broken = false }: WicketsProps) {
+export function Wickets({ z, hit = null }: WicketsProps) {
+  const broken = hit !== null;
   const stumpRefs = useRef<(THREE.Group | null)[]>([]);
   const bailRefs = useRef<(THREE.Group | null)[]>([]);
   const bodiesRef = useRef<RigidBodyState[] | null>(null);
@@ -40,8 +42,8 @@ export function Wickets({ z, broken = false }: WicketsProps) {
   useEffect(() => {
     const xs = [-PITCH.STUMP_SPREAD / 2, 0, PITCH.STUMP_SPREAD / 2];
     const bXs = [-PITCH.STUMP_SPREAD / 4, PITCH.STUMP_SPREAD / 4];
-    if (broken) {
-      bodiesRef.current = stumpPhysics.createInitialStumpBurst();
+    if (hit) {
+      bodiesRef.current = stumpPhysics.createInitialStumpBurst(hit);
       impactTimerRef.current = 0;
     } else {
       bodiesRef.current = null;
@@ -56,7 +58,7 @@ export function Wickets({ z, broken = false }: WicketsProps) {
         g.rotation.set(0, 0, Math.PI / 2);
       });
     }
-  }, [broken]);
+  }, [hit]);
 
   useFrame((_state, delta) => {
     if (!broken || !bodiesRef.current) return;
