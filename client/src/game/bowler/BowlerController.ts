@@ -132,6 +132,9 @@ export class BowlerController {
     cur.speed = options.speed ?? 1;
   }
 
+  /** Changes the rate of the clip that is playing. */
+  setRate(speed: number): void { if (this.current) this.current.speed = speed; }
+
   /** Run in and bowl. With a target, the bowler is placed so the ball leaves the hand exactly there. */
   bowl(target?: { x: number; z: number }, cycles: number = BOWLER_CONFIG.runCycles): void {
     if (target) this.place(...this.markFor(target, cycles));

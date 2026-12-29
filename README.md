@@ -6,13 +6,13 @@ Built with React, TypeScript, Three.js (React Three Fiber), Node.js, Express and
 
 ![The fast bowler gathering, striding and releasing the ball](docs/images/bowler-action.jpg)
 
-**Status: in development.** Full matches can be played, with contact, fielding and scoring decided by one simulation. Several characters are still placeholders. See [Known limitations](#known-limitations).
+**Status: in development.** Full matches can be played, with contact, fielding and scoring decided by one simulation. The wicketkeeper and the running batters are still placeholders. See [Known limitations](#known-limitations).
 
 ## What works
 
 - **Batting:** first-person view and eight shots. The ball is hit only if the bat you see meets it, and where on the bat and when decide its speed and direction. Edges carry to the keeper.
-- **Fielding:** nine fielders, a keeper and the bowler chase, catch, drop, stop and throw. The batters run while they do.
-- **Rules:** bowled, caught, LBW and run out; wides, no-balls, free hits, byes and leg byes; strike rotation, overs and innings. Every run comes from something that happened on the field. No-balls are judged from the bowler's front foot.
+- **Fielding:** nine rigged, textured 3D fielders with sixteen animation clips. The best-placed one goes for the ball while the others back up. He runs, dives, picks up, catches or drops it, and throws it in. He has the ball only if it touches his hands. See the [fielder guide](docs/FIELDER.md).
+- **Rules:** bowled, caught, LBW and run out; wides, no-balls, free hits, byes, leg byes and overthrows; strike rotation, overs and innings. Every run comes from something that happened on the field. No-balls are judged from the bowler's front foot.
 - **Bowling:** 12 delivery types that vary in speed, length, line, swing and seam movement.
 - **Fast bowler:** a rigged, textured 3D character with eight animation clips. The ball starts from his hand at the release frame. See the [bowler guide](docs/BOWLER.md).
 - **Umpire:** a rigged, textured 3D character who signals four, six, out, no-ball, wide and the end of the over, from the real result of each ball. See the [umpire guide](docs/UMPIRE.md).
@@ -42,7 +42,7 @@ npm run dev
 
 Open `http://localhost:5173`. The game server runs on port 3001.
 
-To inspect the characters, open `http://localhost:5173/preview/bowler` or `http://localhost:5173/preview/umpire`. You can view them from each side, play each clip and change the speed.
+To inspect the characters, open `/preview/bowler`, `/preview/umpire` or `/preview/fielder` on `http://localhost:5173`. You can view them from each side, play each clip and change the speed.
 
 ## Controls
 
@@ -90,28 +90,29 @@ Set the server variables in your shell; the server does not read a `.env` file. 
 
 ```bash
 npm run typecheck   # shared, server and client
-npm test            # 53 tests
+npm test            # 79 tests
 npm run build       # production build
 npm start           # serve the built game on port 3001
 ```
 
-The tests cover ball flight, bat contact, fielding, the laws, 300 complete simulated innings, pausing, swing detection, the bowler's timing and the umpire's signals. The server has no automated tests. To print the balance of each shot and timing, run `npx tsx shared/src/__tests__/balance.mts`.
+The tests cover ball flight, bat contact, fielding, the laws, 300 complete simulated innings, pausing, swing detection, the bowler's timing, the umpire's signals, twelve fielding situations, and how closely the fielder model's hands match the simulated ones. The server has no automated tests. To print the balance of each shot and timing, run `npx tsx shared/src/__tests__/balance.mts`.
 
 To host the game, run `npm run build` and `npm start` behind an HTTPS proxy that supports WebSockets.
 
 ## Known limitations
 
 - **Running is automatic.** The batters decide when to run; you cannot call or refuse a run.
-- **No stumpings or overthrows.** The keeper stands back, as for fast bowling.
+- **No stumpings.** The keeper stands back, as for fast bowling.
 - **You choose the shot, not the exact line.** The batter aims at the line seen just before the swing, so late movement can still beat the bat.
 - **The ball travels at about two thirds of the speed shown,** and is drawn a little larger than life, to give time to react.
-- **Fielders have no throwing or diving animations.** They run, gather and catch with the placeholder's basic clips.
+- **All nine fielders share one face and one kit.**
+- **The bowler and keeper have no gathering or catching animations.** The simulation tests their hands too, but their figures only run to the ball.
 - **If the desktop page reconnects,** a paired phone must be paired again.
-- **Other players are placeholders.** The keeper, fielders and running batters are still mannequins, and the first-person bat has no hands.
+- **Other players are placeholders.** The keeper and running batters are still mannequins, and the first-person bat has no hands.
 - **One umpire.** He stands at the bowler's end. He does not signal byes or leg byes, and the dead-ball signal exists but nothing in a match calls for it.
 - **Broken stumps use a scripted animation,** aimed by where and how fast the ball hit. The Rapier physics library is loaded but does not drive them.
 
-The [audit and plan](docs/AUDIT_AND_PLAN.md) has the measurements and the planned fixes. It describes the game as it was before the bowler, the match simulation and the umpire were added.
+The [audit and plan](docs/AUDIT_AND_PLAN.md) has the measurements and the planned fixes. It describes the game as it was before the bowler, the match simulation, the umpire and the fielders were added.
 
 ## Project layout
 
@@ -120,20 +121,21 @@ The [audit and plan](docs/AUDIT_AND_PLAN.md) has the measurements and the planne
 | `shared/` | Match simulation (`src/sim/`), delivery types, rules and scoring |
 | `server/` | Phone sessions, leaderboard and static hosting |
 | `client/` | The 3D game, menus and phone controller |
-| `tools/bowler/`, `tools/umpire/` | Blender scripts that build the bowler and the umpire |
+| `tools/bowler/`, `tools/umpire/`, `tools/fielder/` | Blender scripts that build the characters |
 | `docs/` | Audit, plan and character guides |
 
 ## Credits
 
 | Asset | Source | Licence |
 |---|---|---|
-| Bowler's and umpire's bodies, base clothing and shoe meshes, eyes, base hair and skin photographs | [MakeHuman](https://static.makehumancommunity.org/makehuman.html) system assets, modified for this project | Listed as CC0 |
+| Bowler's, umpire's and fielder's bodies, base clothing and shoe meshes, eyes, base hair and skin photographs | [MakeHuman](https://static.makehumancommunity.org/makehuman.html) system assets, modified for this project | Listed as CC0 |
 | Bowler's kit design, textures, collar, beard, ball and animations | Made for this project | See below |
 | Umpire's hat, sunglasses, belt, radio, uniform design, textures and animations | Made for this project | See below |
-| `Xbot.glb`, used for the keeper, fielders and running batters | Mixamo mannequin, already in the project | **Not confirmed.** To be checked or replaced |
+| Fielder's cap, kit design, textures, beard and animations | Made for this project | See below |
+| `Xbot.glb`, used for the keeper and running batters | Mixamo mannequin, already in the project | **Not confirmed.** To be checked or replaced |
 | Inter, Barlow Condensed and JetBrains Mono | Google Fonts, loaded from Google | SIL Open Font License |
 
-The bowler and umpire were built with [Blender](https://www.blender.org/) and the [MPFB](https://static.makehumancommunity.org/mpfb.html) add-on. MPFB is GPL software, and none of its code is included here.
+The bowler, umpire and fielder were built with [Blender](https://www.blender.org/) and the [MPFB](https://static.makehumancommunity.org/mpfb.html) add-on. MPFB is GPL software, and none of its code is included here.
 
 Team names, crests and kits are fictional.
 

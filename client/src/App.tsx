@@ -4,6 +4,7 @@ import { MobileControllerPage } from './pages/MobileControllerPage';
 
 const BowlerPreviewPage = lazy(() => import('./pages/BowlerPreviewPage').then((m) => ({ default: m.BowlerPreviewPage })));
 const UmpirePreviewPage = lazy(() => import('./pages/UmpirePreviewPage').then((m) => ({ default: m.UmpirePreviewPage })));
+const FielderPreviewPage = lazy(() => import('./pages/FielderPreviewPage').then((m) => ({ default: m.FielderPreviewPage })));
 
 export function App() {
   const path = window.location.pathname.toLowerCase();
@@ -25,6 +26,14 @@ export function App() {
     return (
       <Suspense fallback={null}>
         <UmpirePreviewPage />
+      </Suspense>
+    );
+  }
+
+  if (path === '/preview/fielder') {
+    return (
+      <Suspense fallback={null}>
+        <FielderPreviewPage />
       </Suspense>
     );
   }

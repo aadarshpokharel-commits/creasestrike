@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
-import { MatchBall, createDeliverySpec, drawFrontFoot, PITCH, type BallOutcome, type MatchEvent } from '@creasestrike/shared';
+import { FielderManager, MatchBall, createDeliverySpec, drawFrontFoot, PITCH, type BallOutcome, type MatchEvent } from '@creasestrike/shared';
 import { useGameStore } from '../../stores/gameStore';
 import { audioEngine } from '../../services/audioEngine';
 import { getSocket } from '../../services/socketClient';
@@ -44,7 +44,8 @@ function release(hand: ReleaseEvent | null) {
     overstep: hand && liveMatch.heelZ !== null ? liveMatch.heelZ - PITCH.BOWLER_CREASE_Z : liveMatch.frontFoot,
     releasePos: hand ? { x: hand.position.x * side, y: hand.position.y, z: hand.position.z } : undefined,
   });
-  liveMatch.ball = new MatchBall(spec);
+  liveMatch.field.ai.side = side;
+  liveMatch.ball = new MatchBall(spec, { field: liveMatch.field });
   audioEngine.playBowlRelease();
   store.releaseDelivery(spec);
   send();
@@ -90,7 +91,7 @@ export function MatchDirector() {
   const phaseRef = useRef('');
   const waitRef = useRef(0);
 
-  useEffect(() => () => { awaitRelease(null); liveMatch.ball = null; }, []);
+  useEffect(() => () => { awaitRelease(null); liveMatch.ball = null; liveMatch.field = new FielderManager(); }, []);
 
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.1);
@@ -100,6 +101,7 @@ export function MatchDirector() {
     if (phase !== phaseRef.current) {
       phaseRef.current = phase;
       waitRef.current = 0;
+      if (phase === 'menu' || phase === 'connecting') liveMatch.field = new FielderManager(); // a new match: everyone on his mark
       if (phase === 'menu' || phase === 'ready' || phase === 'connecting') {
         liveMatch.ball = null;
         liveMatch.bowlNow = false;
@@ -107,6 +109,12 @@ export function MatchDirector() {
       }
     }
     waitRef.current += dt;
+    liveMatch.phaseTime = waitRef.current;
+    if (!liveMatch.ball) {
+      liveMatch.side = store.settings.handedness === 'left' ? -1 : 1;
+      liveMatch.field.ai.side = liveMatch.side;
+      liveMatch.field.rest(dt);
+    }
 
     if (phase === 'ready' && (waitRef.current >= READY_SECONDS || liveMatch.bowlNow)) {
       liveMatch.frontFoot = store.mode === 'practice' ? -0.15 : drawFrontFoot(store.settings.difficulty);

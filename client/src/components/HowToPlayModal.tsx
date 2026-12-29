@@ -92,7 +92,7 @@ export function HowToPlayModal({ open, onClose }: { open: boolean; onClose: () =
         <div className="grid grid-cols-1 gap-2.5 text-xs text-slate-300 sm:grid-cols-2">
           <div className="rounded-xl border border-white/10 bg-slate-950/60 p-3">
             <strong className="text-emerald-300">Runs & Boundaries</strong>
-            <p className="mt-1">The batters run while fielders chase, gather and throw, so finding the gaps matters. Past the rope after bouncing = <strong>4</strong>. Clears the rope on the full = <strong>6</strong>.</p>
+            <p className="mt-1">The batters run while fielders chase, dive, gather and throw, so finding the gaps matters. Past the rope after bouncing = <strong>4</strong>. Clears the rope on the full = <strong>6</strong>.</p>
           </div>
           <div className="rounded-xl border border-white/10 bg-slate-950/60 p-3">
             <strong className="text-amber-300">Extras (Wides & No-Balls)</strong>

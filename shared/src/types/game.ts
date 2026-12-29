@@ -118,6 +118,8 @@ export interface BallOutcome {
   extraRuns: number;
   /** Runs physically completed between the wickets. */
   runsCompleted: number;
+  /** The ball went for four off a throw: runs run plus four. */
+  isOverthrow?: boolean;
   isWide: boolean;
   isNoBall: boolean;
   isBye: boolean;

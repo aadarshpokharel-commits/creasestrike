@@ -107,6 +107,7 @@ export function CricketBall() {
     const marker = pitchMarkerRef.current;
     const trail = trailRef.current;
     if (!ball || !shadow || !marker || !trail) return;
+    liveMatch.ballObject = ball;
 
     const match = liveMatch.ball;
     const live = phase === 'delivery' || phase === 'ball_in_play' || phase === 'outcome' || phase === 'paused';
@@ -119,7 +120,10 @@ export function CricketBall() {
       const { pos, bounces } = match.ball;
       const x = pos.x * liveMatch.side;
       const holder = match.holder >= 0 ? match.fielders[match.holder] : null;
-      if (holder) ball.position.set(holder.x * liveMatch.side, holder.role === 'keeper' ? 0.9 : 1.25, holder.z);
+      // A fielder's model holds the ball in its hands; the bowler takes it in his, and the keeper still uses a placeholder
+      if (holder?.role === 'keeper') ball.position.set(holder.x * liveMatch.side, 0.9, holder.z);
+      else if (holder?.role === 'bowler') ball.position.lerp(liveRigState.bowlerHandWorld, 1 - Math.exp(-(phase === 'paused' ? 0 : delta) * 14));
+      else if (holder && liveMatch.carriedAt) ball.position.set(liveMatch.carriedAt.x, liveMatch.carriedAt.y, liveMatch.carriedAt.z);
       else ball.position.set(x, pos.y, pos.z);
       ball.visible = true;
       liveBallVisible.current = true;

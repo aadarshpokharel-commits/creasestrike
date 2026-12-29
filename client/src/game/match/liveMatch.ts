@@ -1,4 +1,4 @@
-import { MatchBall, type SwingEvent } from '@creasestrike/shared';
+import { FielderManager, type MatchBall, type SwingEvent } from '@creasestrike/shared';
 
 /**
  * The ball being played, shared with everything that draws it. It lives outside React because it changes
@@ -6,6 +6,14 @@ import { MatchBall, type SwingEvent } from '@creasestrike/shared';
  */
 export const liveMatch = {
   ball: null as MatchBall | null,
+  /** The fielding side. It lasts for the whole match, so everyone walks back rather than jumping. */
+  field: new FielderManager(),
+  /** Where a held ball sits, read from the hands of the model holding it. */
+  carriedAt: null as { x: number; y: number; z: number } | null,
+  /** The ball on screen, so whoever holds it can move it in the same frame as his hands. */
+  ballObject: null as { position: { set(x: number, y: number, z: number): unknown } } | null,
+  /** Played seconds since the phase began. */
+  phaseTime: 0,
   side: 1 as 1 | -1,
   /** How far past the crease the bowler will land this ball, metres. */
   frontFoot: -0.15,
@@ -15,6 +23,8 @@ export const liveMatch = {
   lookingBack: false,
   /** The batter is watching the umpire's signal, with the view drawn in on him. */
   watchingUmpire: false,
+  /** The view has drawn in on the fielding, far too close for the bat to be in it. */
+  drawnIn: false,
   /** Skips the wait before the next ball. */
   bowlNow: false,
 };

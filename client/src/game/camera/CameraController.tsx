@@ -9,6 +9,9 @@ import { UMPIRE_MARK, planSignals } from '../umpire/umpireConfig';
 const FOV = 56;
 /** Attention on the umpire, 21 m away: close enough to read his signal, wide enough to keep the bowler in view. */
 const SIGNAL_FOV = 17;
+/** Following the ball into the deep: keep about this many metres in view, top to bottom, so the fielding can be seen. */
+const PLAY_VIEW = 13;
+const PLAY_FOV = 13;
 
 /**
  * TRUE FIRST-PERSON BATTING CAMERA.
@@ -41,6 +44,7 @@ export function CameraController() {
     // Bowled: turn round and look at the stumps
     bowledFor.current = phase === 'outcome' && lastOutcome?.wicketType === 'bowled' ? bowledFor.current + dt : 0;
     const lookingBack = bowledFor.current > 0.12 && !watching;
+    let wanted = watching ? SIGNAL_FOV : FOV;
     const turned = lookingBack !== liveMatch.lookingBack;
     liveMatch.lookingBack = lookingBack;
 
@@ -58,9 +62,23 @@ export function CameraController() {
       // Turn the head after the ball: as far as square of the wicket, never right round
       const dx = liveBallPos.x;
       const dz = liveBallPos.z - 9.45;
-      const yaw = THREE.MathUtils.clamp(Math.atan2(dx, -dz), -1.75, 1.75);
+      let bearing = Math.atan2(dx, -dz);
       const away = Math.max(6, Math.hypot(dx, dz));
-      const pitch = THREE.MathUtils.clamp(Math.atan2(liveBallPos.y - 1.72, away), -0.22, 0.6);
+      const pitch = THREE.MathUtils.clamp(Math.atan2(liveBallPos.y - (away > 18 ? 0.9 : 1.72), away), -0.22, 0.6);
+      wanted = THREE.MathUtils.clamp(THREE.MathUtils.radToDeg(2 * Math.atan(PLAY_VIEW / 2 / away)), PLAY_FOV, FOV);
+      // Out in the field, frame the ball together with the man going for it
+      const { holder, field } = liveMatch.ball;
+      const chaser = field.fielders[holder >= 0 ? holder : field.assigned];
+      if (away > 14 && chaser?.role === 'field') {
+        const to = Math.atan2(chaser.x * liveMatch.side, 9.45 - chaser.z);
+        const gap = Math.atan2(Math.sin(to - bearing), Math.cos(to - bearing));
+        if (Math.abs(gap) < 0.7) {
+          bearing += gap / 2;
+          const across = Math.tan(Math.abs(gap) / 2 + 0.05) / (camera as THREE.PerspectiveCamera).aspect;
+          wanted = THREE.MathUtils.clamp(THREE.MathUtils.radToDeg(2 * Math.atan(across)), wanted, FOV);
+        }
+      }
+      const yaw = THREE.MathUtils.clamp(bearing, -1.75, 1.75);
       targetLook.current.set(Math.sin(yaw) * 20, 1.72 + Math.tan(pitch) * 20, 9.45 - Math.cos(yaw) * 20);
     } else if (phase === 'delivery') {
       // Locked razor-sharp eye-height batting gaze subtly tracking the incoming ball!
@@ -106,7 +124,8 @@ export function CameraController() {
     camera.lookAt(currentLook.current);
 
     const lens = camera as THREE.PerspectiveCamera;
-    const fov = THREE.MathUtils.lerp(lens.fov, watching ? SIGNAL_FOV : FOV, 1 - Math.exp(-(watching ? 6 : 9) * dt));
+    const fov = THREE.MathUtils.lerp(lens.fov, wanted, 1 - Math.exp(-(watching ? 6 : wanted < FOV ? 4.5 : 9) * dt));
+    liveMatch.drawnIn = fov < 44;
     if (Math.abs(fov - lens.fov) > 0.01) {
       lens.fov = fov;
       lens.updateProjectionMatrix();

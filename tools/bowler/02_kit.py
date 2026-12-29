@@ -1,4 +1,7 @@
-"""Step 2: refit garments, model collar, beard and ball, paint all PBR textures."""
+"""Step 2: refit garments, model collar, beard and ball, paint all PBR textures.
+
+With the argument "fielder" it dresses a team-mate instead: same kit, a cap, no ball, and a lighter mesh
+because nine of them are on the field at once."""
 import os, sys, time
 sys.path.insert(0, os.path.dirname(__file__))
 from common import *
@@ -7,10 +10,12 @@ import bmesh
 from mathutils.bvhtree import BVHTree
 from mathutils.kdtree import KDTree
 
+FIELDER = "fielder" in args()
+if FIELDER: sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "fielder"))
 DRAFT = "draft" in args()          # half-size textures for quick iteration
 TEX = WORK + "/tex"; os.makedirs(TEX, exist_ok=True)
 bpy.ops.wm.open_mainfile(filepath=WORK + "/01.blend")
-D = bpy.data.objects; rig = D["BowlerRig"]; body = D["Body"]
+D = bpy.data.objects; rig = D["FielderRig" if FIELDER else "BowlerRig"]; body = D["Body"]
 t0 = time.time()
 def log(s): print("[%.1fs] %s" % (time.time() - t0, s))
 
@@ -63,8 +68,9 @@ co[torso, 1] += np.where(co[torso, 1] > 0, .006, -.004)             # drape clea
 co[shirt, 2] -= .060 * smooth(1.17, 1.04, co[shirt, 2])                  # longer body: stays covered when the arm goes up
 setv(kit, co)
 active(kit)
-md = kit.modifiers.new("sub", "SUBSURF"); md.levels = 1; md.uv_smooth = "PRESERVE_BOUNDARIES"
-bpy.ops.object.modifier_move_to_index(modifier="sub", index=0); bpy.ops.object.modifier_apply(modifier="sub")
+if not FIELDER:
+    md = kit.modifiers.new("sub", "SUBSURF"); md.levels = 1; md.uv_smooth = "PRESERVE_BOUNDARIES"
+    bpy.ops.object.modifier_move_to_index(modifier="sub", index=0); bpy.ops.object.modifier_apply(modifier="sub")
 
 def fold_height(p):
     """Fabric relief in metres. Shared by the mesh and the normal map so both agree."""
@@ -182,8 +188,10 @@ def put(mask, asp, cx, cz, w, where, sgn, c, out_c=None, ow=.05):
         b = smooth(.10, .16, blur(mask, 6)); col = mix(col, out_c, stamp(b, u, v) * where)
     col = mix(col, c, stamp(mask, u, v) * where)
 m1, a1 = text_mask("STRIKERS", bold=.016); put(m1, a1, 0, 1.265, .285, front, 1, ORANGE, WHITE)
-m2, a2 = text_mask("VOLT"); put(m2, a2, 0, 1.415, .125, back, -1, WHITE)
-m3, a3 = text_mask("27", bold=.02); put(m3, a3, 0, 1.275, .185, back, -1, ORANGE, WHITE)
+if FIELDER: put(m1, a1, 0, 1.36, .285, back, -1, ORANGE, WHITE)
+else:
+    m2, a2 = text_mask("VOLT"); put(m2, a2, 0, 1.415, .125, back, -1, WHITE)
+    m3, a3 = text_mask("27", bold=.02); put(m3, a3, 0, 1.275, .185, back, -1, ORANGE, WHITE)
 # original crest: shield, ball and seam
 g = np.linspace(-1, 1, 256); X, Y = np.meshgrid(g, g)
 shield = (np.abs(X) < .82 * np.sqrt(np.clip((Y + 1.0) / 1.1, 0, 1))) & (Y < .92) & (Y > -1)
@@ -241,7 +249,9 @@ co, no, tv, tuv = mesh_arrays(body)
 la = np.maximum(gw(body, "lips"), 0); ear = gw(body, "ears")
 R, M = raster(tuv, np.concatenate([co[tv], no[tv], np.maximum(la, ear)[tv][..., None], la[tv][..., None]], 2), S)
 P, L, LIP = R[..., :3], R[..., 6], R[..., 7]; Nn = R[..., 3:6]
+FACE = np.array([0, -.0024, .0204], np.float32) if FIELDER else np.zeros(3, np.float32)   # his lips and chin relative to the bowler's
 def beard_mask(p, lip):
+    p = p + FACE
     x, y, z = np.abs(p[..., 0]), p[..., 1], p[..., 2]
     wob = (fbm(p, (120, 120, 120), 50) - .5) * .010
     top = np.interp(y, [-.150, -.130, -.110, -.092, -.076, -.066], [1.676, 1.668, 1.664, 1.674, 1.702, 1.742]) + wob
@@ -266,7 +276,7 @@ H = (hi * .0022 + pores * .00009 + dens * strand * .0007) * M
 nm = normal_map(H.astype(np.float32), P, M)
 rg = .50 + .10 * mott + BM * .22 - .06 * smooth(.02, .0, np.abs(P[..., 0])) * (P[..., 2] > 1.68) - .10 * smooth(.2, .7, LIP)
 e0, e1 = np.array([-.387, -.021, 1.285]), np.array([-.527, -.220, 1.151]); wl = np.linalg.norm(e1 - e0); wt = (P - e0) @ (e1 - e0) / wl       # right wristband
-wb = band(wt, wl - .030, .0085, .0008) * (P[..., 0] < -.45) * M; c = mix(c, np.array([.035, .035, .04], np.float32), wb); rg = rg + wb * .25
+wb = (not FIELDER) * band(wt, wl - .030, .0085, .0008) * (P[..., 0] < -.45) * M; c = mix(c, np.array([.035, .035, .04], np.float32), wb); rg = rg + wb * .25
 save_px("skin_color", pad(c.astype(np.float32), M), TEX + "/skin_basecolor.png")
 save_px("skin_normal", pad(nm, M), TEX + "/skin_normal.png", "Non-Color")
 save_px("skin_orm", pad(np.dstack([np.ones_like(rg), np.clip(rg, .3, .9), rg * 0]).astype(np.float32), M), TEX + "/skin_orm.png", "Non-Color")
@@ -277,7 +287,7 @@ va = verts(body).astype(np.float32); vn = norms(body); vm = beard_mask(va, np.ma
 faces = [p for p in body.data.polygons if max(vm[i] for i in p.vertices) > .12]
 ul = body.data.uv_layers.active.data
 fu = np.array([ul[i].uv for p in faces for i in p.loop_indices]); lo, hi_ = fu.min(0) - .004, fu.max(0) + .004
-V, F, UV = [], [], []; LAY = 4
+V, F, UV = [], [], []; LAY = 2 if FIELDER else 4
 for k in range(LAY):
     q = np.array([(k % 2) * .5, (k // 2) * .5]); mp = {}
     for p in faces:
@@ -348,44 +358,49 @@ dark(glob.glob(ASSETS + "/eyelashes/eyelashes02/*.png")[0], TEX + "/lash_basecol
 ey = load_px(ASSETS + "/eyes/materials/brown_eye.png", 512); sat = ey[..., :3].max(-1) - ey[..., :3].min(-1); iris = smooth(.10, .28, sat) * (ey[..., 0] < .75)
 el = ey[..., :3].mean(-1); ey[..., :3] = mix(ey[..., :3], el[..., None] * np.array([1.55, .92, .55], np.float32) * .85, iris); save_px("eye", ey, TEX + "/eye_basecolor.png")
 
-hair = D["short02"]; bmb = bmesh.new(); bmb.from_mesh(body.data); bb = BVHTree.FromBMesh(bmb); hc = verts(hair)
-for i, p in enumerate(hc):
-    q, n_, _, d = bb.find_nearest(Vector(p)); q = np.array(q); k = .50 + .42 * smooth(1.785, 1.835, p[2]); hc[i] = q + (p - q) * k + np.array(n_) * .0012
-setv(hair, hc); bmb.free(); hair.data.calc_loop_triangles()
-bmh2 = bmesh.new(); bmh2.from_mesh(hair.data); bmh2.normal_update(); hbv = BVHTree.FromBMesh(bmh2)
-rg_ = np.random.default_rng(11); tri = hair.data.loop_triangles; ar = np.array([t.area for t in tri]); hv = verts(hair); V, F, UV = [], [], []; ctr = np.array([0, -.02, 1.775])
-for t in rg_.choice(len(tri), 1500, p=ar / ar.sum()):
-    w = rg_.dirichlet((1, 1, 1)); p = w @ hv[list(tri[t].vertices)]; up = smooth(1.77, 1.84, p[2])
-    if p[2] < 1.735 and p[1] < -.03 or p[2] < 1.70: continue
-    n_ = p - ctr; n_ /= np.linalg.norm(n_)
-    flow = np.array([p[0] * 3 + rg_.normal(0, .5), -.9 * up + .25 * (1 - up) + rg_.normal(0, .45), -.9 + .5 * up]); flow -= n_ * (flow @ n_); flow /= np.linalg.norm(flow) + 1e-6
-    ln, wd, lift, curl = rg_.uniform(.016, .026) * (1 + .5 * up) * (1 - .45 * (p[2] < 1.72)), rg_.uniform(.010, .016), rg_.uniform(.001, .0035) * (1 + 1.6 * up), rg_.uniform(-1.1, 1.1); side_ = np.cross(n_, flow); SEG = 4; b0 = len(V)
-    for k in range(SEG + 1):
-        s_ = k / SEG; an = curl * s_; dr = flow * np.cos(an) + side_ * np.sin(an); sd = np.cross(n_, dr)
-        c_ = p + dr * ln * s_ + n_ * (lift * np.sin(s_ * 3.0) + .0006)
-        q, qn, _, d = hbv.find_nearest(Vector(c_)); q = np.array(q)
-        if (c_ - q) @ n_ < .0004: c_ = q + n_ * .0004
-        for e in (-1, 1): V.append(c_ + sd * wd * .5 * e * (1 - .35 * s_)); UV.append((.5 + .5 * e, s_ * .98 + .01))
-    for k in range(SEG): F.append((b0 + 2 * k, b0 + 2 * k + 1, b0 + 2 * k + 3, b0 + 2 * k + 2))
-cme = bpy.data.meshes.new("HairCards"); cme.from_pydata([tuple(v) for v in V], [], F); u3 = cme.uv_layers.new(name="UVMap")
-for l in cme.loops: u3.data[l.index].uv = UV[l.vertex_index]
-# shade the cards with the scalp's outward normal so they blend with the hair underneath
-nn_ = np.array(V) - ctr; nn_ /= np.linalg.norm(nn_, axis=1, keepdims=True)
-for p in cme.polygons: p.use_smooth = True
-cme.normals_split_custom_set_from_vertices([tuple(v) for v in nn_])
-cards = D.new("HairCards", cme); bpy.context.scene.collection.objects.link(cards); cards.parent = rig
-cards.vertex_groups.new(name="head").add(range(len(V)), 1, "REPLACE"); cards.modifiers.new("Armature", "ARMATURE").object = rig; log("hair cards %d" % len(F))
+if FIELDER:
+    from cap import build_cap
+    cap = build_cap(rig, body, D["short02"], D["high-poly"], TEX, DRAFT); log("cap")
+else:
+    hair = D["short02"]; bmb = bmesh.new(); bmb.from_mesh(body.data); bb = BVHTree.FromBMesh(bmb); hc = verts(hair)
+    for i, p in enumerate(hc):
+        q, n_, _, d = bb.find_nearest(Vector(p)); q = np.array(q); k = .50 + .42 * smooth(1.785, 1.835, p[2]); hc[i] = q + (p - q) * k + np.array(n_) * .0012
+    setv(hair, hc); bmb.free(); hair.data.calc_loop_triangles()
+    bmh2 = bmesh.new(); bmh2.from_mesh(hair.data); bmh2.normal_update(); hbv = BVHTree.FromBMesh(bmh2)
+    rg_ = np.random.default_rng(11); tri = hair.data.loop_triangles; ar = np.array([t.area for t in tri]); hv = verts(hair); V, F, UV = [], [], []; ctr = np.array([0, -.02, 1.775])
+    for t in rg_.choice(len(tri), 1500, p=ar / ar.sum()):
+        w = rg_.dirichlet((1, 1, 1)); p = w @ hv[list(tri[t].vertices)]; up = smooth(1.77, 1.84, p[2])
+        if p[2] < 1.735 and p[1] < -.03 or p[2] < 1.70: continue
+        n_ = p - ctr; n_ /= np.linalg.norm(n_)
+        flow = np.array([p[0] * 3 + rg_.normal(0, .5), -.9 * up + .25 * (1 - up) + rg_.normal(0, .45), -.9 + .5 * up]); flow -= n_ * (flow @ n_); flow /= np.linalg.norm(flow) + 1e-6
+        ln, wd, lift, curl = rg_.uniform(.016, .026) * (1 + .5 * up) * (1 - .45 * (p[2] < 1.72)), rg_.uniform(.010, .016), rg_.uniform(.001, .0035) * (1 + 1.6 * up), rg_.uniform(-1.1, 1.1); side_ = np.cross(n_, flow); SEG = 4; b0 = len(V)
+        for k in range(SEG + 1):
+            s_ = k / SEG; an = curl * s_; dr = flow * np.cos(an) + side_ * np.sin(an); sd = np.cross(n_, dr)
+            c_ = p + dr * ln * s_ + n_ * (lift * np.sin(s_ * 3.0) + .0006)
+            q, qn, _, d = hbv.find_nearest(Vector(c_)); q = np.array(q)
+            if (c_ - q) @ n_ < .0004: c_ = q + n_ * .0004
+            for e in (-1, 1): V.append(c_ + sd * wd * .5 * e * (1 - .35 * s_)); UV.append((.5 + .5 * e, s_ * .98 + .01))
+        for k in range(SEG): F.append((b0 + 2 * k, b0 + 2 * k + 1, b0 + 2 * k + 3, b0 + 2 * k + 2))
+    cme = bpy.data.meshes.new("HairCards"); cme.from_pydata([tuple(v) for v in V], [], F); u3 = cme.uv_layers.new(name="UVMap")
+    for l in cme.loops: u3.data[l.index].uv = UV[l.vertex_index]
+    # shade the cards with the scalp's outward normal so they blend with the hair underneath
+    nn_ = np.array(V) - ctr; nn_ /= np.linalg.norm(nn_, axis=1, keepdims=True)
+    for p in cme.polygons: p.use_smooth = True
+    cme.normals_split_custom_set_from_vertices([tuple(v) for v in nn_])
+    cards = D.new("HairCards", cme); bpy.context.scene.collection.objects.link(cards); cards.parent = rig
+    cards.vertex_groups.new(name="head").add(range(len(V)), 1, "REPLACE"); cards.modifiers.new("Armature", "ARMATURE").object = rig; log("hair cards %d" % len(F))
 
-# ---- white ball with a raised stitched seam ---------------------------------------------------------------
-bpy.ops.mesh.primitive_uv_sphere_add(segments=40, ring_count=48, radius=.036); ball = bpy.context.object; ball.name = "BowlerBall"
-c0 = verts(ball); r = np.linalg.norm(c0, axis=1); lat = c0[:, 2]
-c0 *= (1 + .020 * band(np.abs(lat), .0032, .0022, .0014))[:, None]; setv(ball, c0); bpy.ops.object.shade_smooth()
-w, hh = 1024, 512; u, v = np.meshgrid((np.arange(w) + .5) / w, (np.arange(hh) + .5) / hh); la_ = (v - .5) * np.pi * .036
-c = np.ones((hh, w, 3), np.float32) * np.array([.90, .885, .84]); sp = np.stack([np.cos(u * 6.2832) * np.sin(v * 3.1416), np.sin(u * 6.2832) * np.sin(v * 3.1416), np.cos(v * 3.1416)], -1).astype(np.float32)
-c *= (.93 + .1 * fbm(sp, (9, 9, 9), 33))[..., None]
-for off_ in (-.0066, -.0038, -.0012, .0012, .0038, .0066):
-    stt = band(la_, off_, .0005, .0003) * (np.sin(u * 6.2832 * 80) > -.2); c = mix(c, np.array([.42, .40, .36], np.float32), stt * .75)
-save_px("ball", c.astype(np.float32), TEX + "/ball_basecolor.png"); log("ball")
+if not FIELDER:
+    # ---- white ball with a raised stitched seam ---------------------------------------------------------------
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=40, ring_count=48, radius=.036); ball = bpy.context.object; ball.name = "BowlerBall"
+    c0 = verts(ball); r = np.linalg.norm(c0, axis=1); lat = c0[:, 2]
+    c0 *= (1 + .020 * band(np.abs(lat), .0032, .0022, .0014))[:, None]; setv(ball, c0); bpy.ops.object.shade_smooth()
+    w, hh = 1024, 512; u, v = np.meshgrid((np.arange(w) + .5) / w, (np.arange(hh) + .5) / hh); la_ = (v - .5) * np.pi * .036
+    c = np.ones((hh, w, 3), np.float32) * np.array([.90, .885, .84]); sp = np.stack([np.cos(u * 6.2832) * np.sin(v * 3.1416), np.sin(u * 6.2832) * np.sin(v * 3.1416), np.cos(v * 3.1416)], -1).astype(np.float32)
+    c *= (.93 + .1 * fbm(sp, (9, 9, 9), 33))[..., None]
+    for off_ in (-.0066, -.0038, -.0012, .0012, .0038, .0066):
+        stt = band(la_, off_, .0005, .0003) * (np.sin(u * 6.2832 * 80) > -.2); c = mix(c, np.array([.42, .40, .36], np.float32), stt * .75)
+    save_px("ball", c.astype(np.float32), TEX + "/ball_basecolor.png"); log("ball")
 
 # ---- materials ------------------------------------------------------------------------------------------------
 def mat(name, base, nrm=None, orm=None, rough=.6, alpha=None, ns=1., spec=.5, double=False):
@@ -409,21 +424,21 @@ def mat(name, base, nrm=None, orm=None, rough=.6, alpha=None, ns=1., spec=.5, do
     return m
 for o, m in ((body, mat("Skin", "skin_basecolor", "skin_normal", "skin_orm", ns=.8)), (kit, mat("Kit", "kit_basecolor", "kit_normal", "kit_orm", double=True, spec=.35)),
              (shoe, mat("Shoes", "shoes_basecolor", "shoes_normal", rough=.42)), (D["high-poly"], mat("Eyes", "eye_basecolor", rough=.12, alpha=.5)),
-             (D["short02"], mat("Hair", "hair_basecolor", "hair_normal", rough=.78, alpha=.42, double=True, spec=.10)), (cards, mat("HairCards", "strand_basecolor", rough=.72, alpha=.4, double=True, spec=.10)),
+             (D["short02"], mat("Hair", "hair_basecolor", "hair_normal", rough=.78, alpha=.42, double=True, spec=.10)), (cap, mat("Cap", "cap_basecolor", "cap_normal", rough=.8, double=True, spec=.3)) if FIELDER else (cards, mat("HairCards", "strand_basecolor", rough=.72, alpha=.4, double=True, spec=.10)),
              (D["eyebrow012"], mat("Brows", "brow_basecolor", rough=.7, alpha=.35, double=True, spec=.2)), (D["eyelashes02"], mat("Lashes", "lash_basecolor", rough=.7, alpha=.35, double=True, spec=.2)),
-             (beard, mat("Beard", "beard_basecolor", rough=.7, alpha=.45, double=True, spec=.25)), (ball, mat("Ball", "ball_basecolor", rough=.38))):
+             (beard, mat("Beard", "beard_basecolor", rough=.7, alpha=.45, double=True, spec=.25)), *([] if FIELDER else [(ball, mat("Ball", "ball_basecolor", rough=.38))])):
     o.data.materials.clear(); o.data.materials.append(m)
     for p in o.data.polygons: p.material_index = 0
 for a, b in (("high-poly", "Eyes"), ("short02", "Hair"), ("eyebrow012", "Brows"), ("eyelashes02", "Lashes")): D[a].name = b
 LIFT = .0183                                                                       # soles sit exactly on z = 0
 for o in D:
-    if o.type == "MESH" and o is not ball: setv(o, verts(o) + np.array([0, 0, LIFT]))
+    if o.type == "MESH" and o.name != "BowlerBall": setv(o, verts(o) + np.array([0, 0, LIFT]))
 active(rig); bpy.ops.object.mode_set(mode="EDIT")
 for b in rig.data.edit_bones: b.use_connect = False
 for b in rig.data.edit_bones:
     if b.name != "Root": b.head.z += LIFT; b.tail.z += LIFT
 rt = rig.data.edit_bones["Root"]; rt.head = (0, 0, 0); rt.tail = (0, .1, 0)
 bpy.ops.object.mode_set(mode="OBJECT")
-ball.location = (.6, 0, .036)
+if not FIELDER: ball.location = (.6, 0, .036)
 tris = {o.name: sum(len(p.vertices) - 2 for p in o.data.polygons) for o in D if o.type == "MESH"}; print("TRIS", tris, sum(tris.values()))
 bpy.ops.wm.save_as_mainfile(filepath=WORK + "/02.blend"); log("saved")

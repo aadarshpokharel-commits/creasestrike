@@ -19,6 +19,8 @@ for (const m of g.materials) ok(m.pbrMetallicRoughness?.baseColorTexture, m.name
 for (const t of g.textures) { const s = t.source ?? t.extensions?.EXT_texture_webp?.source; ok(g.images[s]?.bufferView !== undefined, 'image embedded'); }
 const want = file.includes('umpire')
   ? ['idle', 'four_signal', 'six_signal', 'out_signal', 'no_ball_signal', 'wide_signal', 'dead_ball', 'over_signal', 'walk', 'return_to_idle']
+  : file.includes('fielder')
+  ? ['idle', 'ready_position', 'run_forward', 'run_backward', 'run_left', 'run_right', 'collect_ground_ball', 'catch_low', 'catch_chest', 'catch_high', 'dive_left', 'dive_right', 'pickup_and_throw', 'throw_overarm', 'celebrate', 'return_to_position']
   : ['idle', 'run_up', 'gather', 'delivery_stride', 'ball_release', 'follow_through', 'return', 'celebrate'];
 const clips = g.animations.map((a) => { let d = 0, q = 0; for (const s of a.samplers) { const t = read(s.input), v = read(s.output); d = Math.max(d, t.at(-1)); ok(v.every(Number.isFinite), a.name + ' values'); q++; } return `${a.name} ${d.toFixed(3)}s ${q}ch`; });
 for (const w of want) ok(g.animations.some((a) => a.name === w), 'clip ' + w); ok(g.animations.length === want.length, 'extra clips');

@@ -77,7 +77,8 @@ export function applyOutcomeToScore(score: ScoreState, outcome: BallOutcome): Sc
   let { striker, nonStriker } = score;
   const swap = () => ([striker, nonStriker] = [nonStriker, striker]);
   // on a boundary the batters go back to the ends they started from, however far they had run
-  if (!outcome.isBoundary && outcome.runsCompleted % 2 === 1) swap();
+  // (except on overthrows, where the runs they ran do count)
+  if ((!outcome.isBoundary || outcome.isOverthrow) && outcome.runsCompleted % 2 === 1) swap();
   if (outcome.isWicket) {
     batters.push(newBatter());
     const next = batters.length - 1;

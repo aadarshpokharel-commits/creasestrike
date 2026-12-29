@@ -3,9 +3,10 @@ import { useFrame } from '@react-three/fiber';
 import { useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
 import { clone as skeletonClone } from 'three/examples/jsm/utils/SkeletonUtils.js';
-import { FIELDER_SPOTS, KEEPER, PITCH } from '@creasestrike/shared';
+import { KEEPER, PITCH } from '@creasestrike/shared';
 import { useGameStore } from '../../stores/gameStore';
 import { GameBowler } from '../bowler/GameBowler';
+import { GameFielders } from '../fielder/GameFielders';
 import { GameUmpire } from '../umpire/GameUmpire';
 import { liveRigState } from './liveRigState';
 import { liveMatch } from '../match/liveMatch';
@@ -14,7 +15,6 @@ import {
   TEAM_KIT_CONFIG,
   createFabricNormalTexture,
   createFabricRoughnessTexture,
-  findActionByAlias,
 } from './characterConfig';
 
 const XBOT_URL = DEFAULT_MODEL_URL;
@@ -99,20 +99,6 @@ function buildCricketHelmetMesh(): THREE.Group {
     vbar.rotation.x = 0.14;
     g.add(vbar);
   });
-  return g;
-}
-
-/** Build sculpted team cap in real meter space */
-function buildCapMesh(color: string): THREE.Group {
-  const g = new THREE.Group();
-  const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.55 });
-  const crown = new THREE.Mesh(new THREE.SphereGeometry(0.126, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.56), mat);
-  crown.position.set(0, 0.11, -0.008);
-  g.add(crown);
-  const brim = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.018, 0.115), mat);
-  brim.position.set(0, 0.1, 0.118);
-  brim.rotation.x = 0.14;
-  g.add(brim);
   return g;
 }
 
@@ -595,7 +581,7 @@ function RiggedWicketKeeper() {
     const goal = { x: (k?.x ?? 0.3) * side, z: k?.z ?? PITCH.STRIKER_STUMPS_Z + 3.2 };
     const pos = rig.root.position;
     if (pos.z === 0) pos.set(goal.x, 0, goal.z);
-    const running = follow(pos, goal, dt, k?.state === 'chase' ? 12 : 5) > 0.5;
+    const running = follow(pos, goal, dt, k && k.action !== 'ready' && k.action !== 'return' ? 12 : 5) > 0.5;
     const clip = running ? 'run' : 'sneak_pose';
     if (clip !== clipRef.current && rig.actions[clip]) {
       rig.actions[clipRef.current]?.fadeOut(0.15);
@@ -604,58 +590,6 @@ function RiggedWicketKeeper() {
     }
     rig.mixer.update(dt);
     rig.root.rotation.y = running && k?.target ? Math.atan2(goal.x - pos.x, goal.z - pos.z) : Math.PI;
-  });
-
-  return <primitive object={rig.root} />;
-}
-
-/** REAL RIGGED FIELDER with live `run` clip when chasing balls! */
-function RiggedFielder({ homeX, homeZ, index }: { homeX: number; homeZ: number; index: number }) {
-  const cfg = TEAM_KIT_CONFIG.fielder;
-  const rig = useRiggedHuman(cfg.kitColor, cfg.trimColor, cfg.url);
-  const handedness = useGameStore((s) => s.settings.handedness);
-  const posRef = useRef(new THREE.Vector3(homeX, 0, homeZ));
-  const clipRef = useRef('');
-
-  useEffect(() => {
-    rig.root.updateMatrixWorld(true);
-    const cap = buildCapMesh(cfg.trimColor);
-    attachToBone(getBone(rig.bones, 'Head'), cap, [0, 0, 0]);
-    const idle = findActionByAlias(rig.actions, 'idle');
-    if (idle) {
-      idle.reset().play();
-      clipRef.current = 'idle';
-    }
-    return () => {
-      cap.removeFromParent();
-    };
-  }, [rig, cfg.trimColor]);
-
-  useFrame((_state, delta) => {
-    const dt = Math.min(delta, 0.05);
-    const { phase, lastOutcome } = useGameStore.getState();
-    if (phase === 'paused') return;
-    const sim = liveMatch.ball?.fielders[index];
-    const side = handedness === 'left' ? -1 : 1;
-    const goal = { x: (sim?.x ?? homeX) * side, z: sim?.z ?? homeZ };
-    const pos = posRef.current;
-    // Between balls he jogs back to his mark; during play he is where the simulation has him
-    const speed = follow(pos, goal, dt, sim && sim.state !== 'idle' ? 14 : 8);
-    const caught = phase === 'outcome' && lastOutcome?.caughtByFielderIndex === index;
-    let desired = speed > 0.6 ? 'run' : caught ? 'agree' : 'idle';
-    if (!rig.actions[desired]) desired = 'idle';
-    rig.root.rotation.y = speed > 0.6
-      ? Math.atan2(goal.x - pos.x + (sim?.target ? sim.target.x * side - pos.x : 0), goal.z - pos.z + (sim?.target ? sim.target.z - pos.z : 0))
-      : Math.atan2(-pos.x, PITCH.STRIKER_CREASE_Z - pos.z);
-
-    if (desired !== clipRef.current && rig.actions[desired]) {
-      rig.actions[clipRef.current]?.fadeOut(0.2);
-      rig.actions[desired].reset().fadeIn(0.2).play();
-      clipRef.current = desired;
-    }
-
-    rig.mixer.update(dt);
-    rig.root.position.set(pos.x, 0, pos.z);
   });
 
   return <primitive object={rig.root} />;
@@ -671,9 +605,7 @@ export function RiggedCricketTeam() {
       <RiggedWicketKeeper />
       <RiggedRunner partner />
       <RiggedRunner partner={false} />
-      {FIELDER_SPOTS.map((f, i) => (
-        <RiggedFielder key={f.name} homeX={f.x} homeZ={f.z} index={i} />
-      ))}
+      <GameFielders />
     </group>
   );
 }
