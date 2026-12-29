@@ -13,6 +13,8 @@ export const liveMatch = {
   heelZ: null as number | null,
   /** The batter has turned round to see the broken stumps, so the bat in the foreground is out of view. */
   lookingBack: false,
+  /** The batter is watching the umpire's signal, with the view drawn in on him. */
+  watchingUmpire: false,
   /** Skips the wait before the next ball. */
   bowlNow: false,
 };

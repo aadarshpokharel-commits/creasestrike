@@ -57,6 +57,7 @@ class Solver:
             p = palm - F * (palm @ F); pr0 = math.degrees(math.atan2(-(p @ flexdir), p @ med))
             self.rest[s] = dict(U=U, F=F, hinge=hinge, hd=hd, palm=palm, pr0=pr0)
         self.over = 0.; self.info = {}
+        self.fixed_medial = False   # True: upper-arm twist and palm follow the arm's own axes, needed when the arms go out sideways
 
     @staticmethod
     def medial(F, flexdir, out):
@@ -104,18 +105,18 @@ class Solver:
             a, be, fl, tw = p(A + "a", 0), p(A + "b", 8), p(A + "flex", 20), p(A + "tw", 0)
             ca, sa, cb, sb = [g(math.radians(q)) for q in (a, be) for g in (math.cos, math.sin)]
             U = cb * (-ca * UP + sa * f) + sb * out; Tn = sa * UP + ca * f
-            inn = -unit(out - U * (out @ U)); Tn = unit(math.cos(math.radians(tw)) * Tn + math.sin(math.radians(tw)) * inn); Tn = unit(Tn - U * (Tn @ U))
+            inn = -(cb * out - sb * (-ca * UP + sa * f)) if self.fixed_medial else -unit(out - U * (out @ U)); Tn = unit(math.cos(math.radians(tw)) * Tn + math.sin(math.radians(tw)) * inn); Tn = unit(Tn - U * (Tn @ U))
             F = math.cos(math.radians(fl)) * U + math.sin(math.radians(fl)) * Tn; hinge = np.cross(U, Tn)
             elev = max(0, U @ (C @ UP)) ; up = 30 * elev + 6 * max(0, U @ (C @ (LEFT * sg))) + p(A + "clav", 0)
             put("clavicle_" + s, axis(C @ FWD, up * (1 if s == "r" else -1)) @ axis(C @ UP, sg * -14 * max(-1, min(1, U @ (C @ FWD)))) @ C)
             put("upperarm_" + s, aim(r["U"], r["hinge"], U, hinge))
-            pr = p(A + "pr", 30); flexdir = np.cross(hinge, F); med = self.medial(F, flexdir, out)
+            pr = p(A + "pr", 30); flexdir = np.cross(hinge, F); med = hinge * sg if self.fixed_medial else self.medial(F, flexdir, out)
             L = aim(r["F"], r["hinge"], F, hinge); turn = pr - r["pr0"]
             sgn = 1 if np.cross(F, med) @ (-flexdir) > 0 else -1
             put("lowerarm_" + s, axis(F, sgn * turn * .55) @ L)
             palm = math.cos(math.radians(pr)) * med - math.sin(math.radians(pr)) * flexdir
             w = math.radians(p(A + "wr", 5)); hdv = math.cos(w) * F + math.sin(w) * palm; palm2 = math.cos(w) * palm - math.sin(w) * F
-            put("hand_" + s, aim(r["hd"], r["palm"], hdv, palm2)); self.fingers(R, P, put, s, p("grip" + s, .3))
+            put("hand_" + s, aim(r["hd"], r["palm"], hdv, palm2)); self.fingers(R, P, put, s, p("grip" + s, .3), p("point" + s, 0))
             # leg
             K = "f" + s + "."; yaw, pit, lift = p(K + "yaw", 0), p(K + "pit", 0), p(K + "lift", 0)
             ball0, ank0 = H["ball_" + s], H["foot_" + s]; Y = Rz(yaw); Fr = Y @ Rx(pit)
@@ -131,14 +132,14 @@ class Solver:
             air = min(1, max(0, lift / .08)); bend = min(max(pit, 0), 52) * (1 - .75 * air); put("ball_" + s, Fr @ Rx(-bend)); 
         self.R, self.P = R, P; return R, P
 
-    def fingers(self, R, P, put, s, g):
-        """g: 0 open, .3 relaxed, 1 seam grip on the ball, 1.6 fist."""
+    def fingers(self, R, P, put, s, g, point=0):
+        """g: 0 open, .3 relaxed, 1 seam grip on the ball, 1.6 fist. point: straightens the index finger."""
         H = self.H; hr = R["hand_" + s]; palm = self.rest[s]["palm"]; tab = {0: (0, 0, 0), .3: (14, 20, 12), 1: (24, 40, 26), 1.6: (72, 88, 55)}; ks = sorted(tab)
         ang = [np.interp(g, ks, [tab[k][i] for k in ks]) for i in range(3)]; fist = max(0, (g - 1) / .6); gr = max(0, 1 - abs(g - 1) / .6)
         for i, fn in enumerate(FINGERS):
             acc = 0; d0 = unit(H[f"{fn}_02_{s}"] - H[f"{fn}_01_{s}"]); ax = np.cross(d0, palm)
             for j in range(3):
-                acc += ang[j] * (1 + (.55 if i >= 2 else 0) * gr); n = f"{fn}_0{j + 1}_{s}"; put(n, hr @ axis(ax, acc))
+                acc += ang[j] * (1 + (.55 if i >= 2 else 0) * gr) * (1 - point if i == 0 else 1); n = f"{fn}_0{j + 1}_{s}"; put(n, hr @ axis(ax, acc))
         d0 = unit(H["thumb_03_" + s] - H["thumb_01_" + s]); knk = H["middle_01_" + s] - H["thumb_01_" + s]; ax = np.cross(d0, unit(palm * (.9 + .3 * fist) + unit(knk) * (.55 + .5 * fist))); acc = 0
         for j, k in enumerate((16, 14, 16)):
             acc += k * (.4 * min(g / .3, 1) + 1.0 * gr + 2.0 * fist); put(f"thumb_0{j + 1}_{s}", hr @ axis(ax, acc))

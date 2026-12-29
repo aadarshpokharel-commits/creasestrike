@@ -3,7 +3,7 @@ import os, sys, json
 sys.path.insert(0, os.path.dirname(__file__))
 from common import *
 clip, out, view, fr = args()[:4]; zoom = float(args()[4]) if len(args()) > 4 else 2.25
-bpy.ops.wm.open_mainfile(filepath=WORK + "/03.blend"); rig = bpy.data.objects["BowlerRig"]
+bpy.ops.wm.open_mainfile(filepath=WORK + "/03.blend"); rig = next(o for o in bpy.data.objects if o.type == "ARMATURE")
 act = bpy.data.actions[clip]; rig.animation_data.action = act; rig.animation_data.action_slot = act.slots[0]
 bpy.context.scene.render.fps = 60
 import bmesh

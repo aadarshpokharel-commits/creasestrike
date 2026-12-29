@@ -15,6 +15,7 @@ Built with React, TypeScript, Three.js (React Three Fiber), Node.js, Express and
 - **Rules:** bowled, caught, LBW and run out; wides, no-balls, free hits, byes and leg byes; strike rotation, overs and innings. Every run comes from something that happened on the field. No-balls are judged from the bowler's front foot.
 - **Bowling:** 12 delivery types that vary in speed, length, line, swing and seam movement.
 - **Fast bowler:** a rigged, textured 3D character with eight animation clips. The ball starts from his hand at the release frame. See the [bowler guide](docs/BOWLER.md).
+- **Umpire:** a rigged, textured 3D character who signals four, six, out, no-ball, wide and the end of the over, from the real result of each ball. See the [umpire guide](docs/UMPIRE.md).
 - **Ball flight:** gravity, bounce, swing and seam before the bat; gravity, air drag, bounce and friction after it.
 - **Modes:**
 
@@ -41,7 +42,7 @@ npm run dev
 
 Open `http://localhost:5173`. The game server runs on port 3001.
 
-To inspect the bowler, open `http://localhost:5173/preview/bowler`. You can view him from each side, play each clip and change the speed.
+To inspect the characters, open `http://localhost:5173/preview/bowler` or `http://localhost:5173/preview/umpire`. You can view them from each side, play each clip and change the speed.
 
 ## Controls
 
@@ -89,12 +90,12 @@ Set the server variables in your shell; the server does not read a `.env` file. 
 
 ```bash
 npm run typecheck   # shared, server and client
-npm test            # 40 tests
+npm test            # 53 tests
 npm run build       # production build
 npm start           # serve the built game on port 3001
 ```
 
-The tests cover ball flight, bat contact, fielding, the laws, 300 complete simulated innings, pausing, swing detection and the bowler's timing. The server has no automated tests. To print the balance of each shot and timing, run `npx tsx shared/src/__tests__/balance.mts`.
+The tests cover ball flight, bat contact, fielding, the laws, 300 complete simulated innings, pausing, swing detection, the bowler's timing and the umpire's signals. The server has no automated tests. To print the balance of each shot and timing, run `npx tsx shared/src/__tests__/balance.mts`.
 
 To host the game, run `npm run build` and `npm start` behind an HTTPS proxy that supports WebSockets.
 
@@ -106,10 +107,11 @@ To host the game, run `npm run build` and `npm start` behind an HTTPS proxy that
 - **The ball travels at about two thirds of the speed shown,** and is drawn a little larger than life, to give time to react.
 - **Fielders have no throwing or diving animations.** They run, gather and catch with the placeholder's basic clips.
 - **If the desktop page reconnects,** a paired phone must be paired again.
-- **Other players are placeholders.** The umpire, keeper and fielders are still mannequins, and the first-person bat has no hands. The umpire signals only "out".
+- **Other players are placeholders.** The keeper, fielders and running batters are still mannequins, and the first-person bat has no hands.
+- **One umpire.** He stands at the bowler's end. He does not signal byes or leg byes, and the dead-ball signal exists but nothing in a match calls for it.
 - **Broken stumps use a scripted animation,** aimed by where and how fast the ball hit. The Rapier physics library is loaded but does not drive them.
 
-The [audit and plan](docs/AUDIT_AND_PLAN.md) has the measurements and the planned fixes. It describes the game as it was before the bowler and the match simulation were added.
+The [audit and plan](docs/AUDIT_AND_PLAN.md) has the measurements and the planned fixes. It describes the game as it was before the bowler, the match simulation and the umpire were added.
 
 ## Project layout
 
@@ -118,19 +120,20 @@ The [audit and plan](docs/AUDIT_AND_PLAN.md) has the measurements and the planne
 | `shared/` | Match simulation (`src/sim/`), delivery types, rules and scoring |
 | `server/` | Phone sessions, leaderboard and static hosting |
 | `client/` | The 3D game, menus and phone controller |
-| `tools/bowler/` | Blender scripts that build the bowler |
-| `docs/` | Audit, plan and bowler guide |
+| `tools/bowler/`, `tools/umpire/` | Blender scripts that build the bowler and the umpire |
+| `docs/` | Audit, plan and character guides |
 
 ## Credits
 
 | Asset | Source | Licence |
 |---|---|---|
-| Bowler's body, base clothing and shoe meshes, eyes, base hair and skin photographs | [MakeHuman](https://static.makehumancommunity.org/makehuman.html) system assets, modified for this project | Listed as CC0 |
+| Bowler's and umpire's bodies, base clothing and shoe meshes, eyes, base hair and skin photographs | [MakeHuman](https://static.makehumancommunity.org/makehuman.html) system assets, modified for this project | Listed as CC0 |
 | Bowler's kit design, textures, collar, beard, ball and animations | Made for this project | See below |
-| `Xbot.glb`, used for the umpire, keeper and fielders | Mixamo mannequin, already in the project | **Not confirmed.** To be checked or replaced |
+| Umpire's hat, sunglasses, belt, radio, uniform design, textures and animations | Made for this project | See below |
+| `Xbot.glb`, used for the keeper, fielders and running batters | Mixamo mannequin, already in the project | **Not confirmed.** To be checked or replaced |
 | Inter, Barlow Condensed and JetBrains Mono | Google Fonts, loaded from Google | SIL Open Font License |
 
-The bowler was built with [Blender](https://www.blender.org/) and the [MPFB](https://static.makehumancommunity.org/mpfb.html) add-on. MPFB is GPL software, and none of its code is included here.
+The bowler and umpire were built with [Blender](https://www.blender.org/) and the [MPFB](https://static.makehumancommunity.org/mpfb.html) add-on. MPFB is GPL software, and none of its code is included here.
 
 Team names, crests and kits are fictional.
 

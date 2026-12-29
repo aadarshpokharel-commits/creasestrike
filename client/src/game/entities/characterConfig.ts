@@ -3,7 +3,7 @@ import * as THREE from 'three';
 /**
  * Central drop-in character model configuration.
  * To upgrade to photorealistic human players built in Blender/MPFB2/CC4/Move.ai:
- *   1. Drop `bowler.glb`, `umpire.glb`, `fielder.glb`, or `keeper.glb` into `client/public/models/`
+ *   1. Drop `fielder.glb` or `keeper.glb` into `client/public/models/`
  *   2. Update the `url` below (or call `probeCustomModels()`)
  *   3. Match clip names in `CLIP_ALIASES` — zero gameplay or physics changes required!
  */
@@ -35,12 +35,6 @@ export const TEAM_KIT_CONFIG = {
     trimColor: '#073582',
     accentColor: '#f97316',
   },
-  umpire: {
-    url: DEFAULT_MODEL_URL,
-    kitColor: '#f8fafc',
-    trimColor: '#1e293b',
-    accentColor: '#0f172a',
-  },
 } as const satisfies Record<string, CharacterModelConfig>;
 
 /** Flexible animation clip alias lookup so custom GLBs work out of the box */
@@ -50,7 +44,6 @@ export const CLIP_ALIASES = {
   delivery: ['bowler_delivery', 'delivery', 'throw', 'bowl'],
   crouch: ['sneak_pose', 'crouch', 'keeper_ready', 'idle'],
   celebrate: ['agree', 'celebrate', 'celebrate_wicket', 'cheer'],
-  out: ['umpire_out', 'agree', 'signal_out'],
 } as const;
 
 export function findActionByAlias(

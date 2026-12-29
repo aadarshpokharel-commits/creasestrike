@@ -6,6 +6,7 @@ import { clone as skeletonClone } from 'three/examples/jsm/utils/SkeletonUtils.j
 import { FIELDER_SPOTS, KEEPER, PITCH } from '@creasestrike/shared';
 import { useGameStore } from '../../stores/gameStore';
 import { GameBowler } from '../bowler/GameBowler';
+import { GameUmpire } from '../umpire/GameUmpire';
 import { liveRigState } from './liveRigState';
 import { liveMatch } from '../match/liveMatch';
 import {
@@ -660,50 +661,13 @@ function RiggedFielder({ homeX, homeZ, index }: { homeX: number; homeZ: number; 
   return <primitive object={rig.root} />;
 }
 
-/** Non-striker Umpire standing behind bowler's stumps — raises right finger on OUT! */
-function RiggedUmpire() {
-  const cfg = TEAM_KIT_CONFIG.umpire;
-  const rig = useRiggedHuman(cfg.kitColor, cfg.trimColor, cfg.url);
-  const tmpEuler = useMemo(() => new THREE.Euler(), []);
-  const tmpQuat = useMemo(() => new THREE.Quaternion(), []);
-
-  useEffect(() => {
-    rig.root.updateMatrixWorld(true);
-    const hat = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.18, 0.24, 0.025, 16),
-      new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.65 }),
-    );
-    attachToBone(getBone(rig.bones, 'Head'), hat, [0, 0.11, 0]);
-    rig.actions.idle?.reset().play();
-    return () => {
-      hat.removeFromParent();
-    };
-  }, [rig]);
-
-  useFrame((_state, delta) => {
-    const { phase, lastOutcome } = useGameStore.getState();
-    rig.mixer.update(Math.min(delta, 0.05));
-    rig.root.position.set(1.15, 0, PITCH.BOWLER_STUMPS_Z - 1.3);
-    rig.root.rotation.set(0, 0, 0);
-
-    const rArm = getBone(rig.bones, 'RightArm');
-    if (rArm && phase === 'outcome' && lastOutcome?.isWicket) {
-      tmpEuler.set(-0.2, 0, -1.35, 'YXZ');
-      tmpQuat.setFromEuler(tmpEuler);
-      rArm.quaternion.slerp(tmpQuat, 0.9);
-    }
-  });
-
-  return <primitive object={rig.root} />;
-}
-
 export function RiggedCricketTeam() {
   // First-person camera replaces the third-person batsman mesh with FirstPersonBat!
   liveRigState.bonesFound = true;
   return (
     <group>
       <GameBowler />
-      <RiggedUmpire />
+      <GameUmpire />
       <RiggedWicketKeeper />
       <RiggedRunner partner />
       <RiggedRunner partner={false} />

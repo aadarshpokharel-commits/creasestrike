@@ -4,6 +4,11 @@ import * as THREE from 'three';
 import { useGameStore } from '../../stores/gameStore';
 import { liveBallPos, liveBallVisible } from '../entities/CricketBall';
 import { liveMatch } from '../match/liveMatch';
+import { UMPIRE_MARK, planSignals } from '../umpire/umpireConfig';
+
+const FOV = 56;
+/** Attention on the umpire, 21 m away: close enough to read his signal, wide enough to keep the bowler in view. */
+const SIGNAL_FOV = 17;
 
 /**
  * TRUE FIRST-PERSON BATTING CAMERA.
@@ -18,17 +23,24 @@ export function CameraController() {
   const currentLook = useRef(new THREE.Vector3(0.0, 1.28, -14.0));
 
   const bowledFor = useRef(0);
+  const deadFor = useRef(0);
 
   useFrame((state, delta) => {
     const dt = Math.min(delta, 0.05);
-    const { phase, lastOutcome, activeSwing, settings } = useGameStore.getState();
+    const { phase, lastOutcome, activeSwing, settings, score } = useGameStore.getState();
     const sens = settings.cameraSensitivity;
     const t = state.clock.elapsedTime;
     if (phase === 'paused') return;
 
+    // Once the ball is dead, the batter looks to the umpire for the signal
+    deadFor.current = phase === 'outcome' ? deadFor.current + dt : 0;
+    const plan = phase === 'outcome' && lastOutcome ? planSignals(lastOutcome, score.balls) : null;
+    const watching = !!plan?.signals.length && deadFor.current >= plan.delay;
+    liveMatch.watchingUmpire = watching;
+
     // Bowled: turn round and look at the stumps
     bowledFor.current = phase === 'outcome' && lastOutcome?.wicketType === 'bowled' ? bowledFor.current + dt : 0;
-    const lookingBack = bowledFor.current > 0.12;
+    const lookingBack = bowledFor.current > 0.12 && !watching;
     const turned = lookingBack !== liveMatch.lookingBack;
     liveMatch.lookingBack = lookingBack;
 
@@ -37,6 +49,9 @@ export function CameraController() {
       const sway = Math.sin(t * 0.18) * 1.4 * sens;
       targetPos.current.set(sway, 2.05 + Math.sin(t * 0.26) * 0.12, 10.2);
       targetLook.current.set(0, 2.0, -24);
+    } else if (watching) {
+      targetPos.current.set(0.0, 1.66, 9.45);
+      targetLook.current.set(UMPIRE_MARK.x, 1.3, UMPIRE_MARK.z);
     } else if ((phase === 'ball_in_play' || (phase === 'outcome' && lastOutcome?.wicketType !== 'bowled')) && liveBallVisible.current && liveMatch.ball?.contact) {
       // First-person head-turn tracking the struck cricket ball cleanly across the oval (no orbiting behind player!)
       targetPos.current.set(0.0, 1.72, 9.45);
@@ -89,6 +104,13 @@ export function CameraController() {
     camera.position.lerp(targetPos.current, 1 - Math.exp(-damp * dt));
     currentLook.current.lerp(targetLook.current, 1 - Math.exp(-damp * dt));
     camera.lookAt(currentLook.current);
+
+    const lens = camera as THREE.PerspectiveCamera;
+    const fov = THREE.MathUtils.lerp(lens.fov, watching ? SIGNAL_FOV : FOV, 1 - Math.exp(-(watching ? 6 : 9) * dt));
+    if (Math.abs(fov - lens.fov) > 0.01) {
+      lens.fov = fov;
+      lens.updateProjectionMatrix();
+    }
   });
 
   return null;

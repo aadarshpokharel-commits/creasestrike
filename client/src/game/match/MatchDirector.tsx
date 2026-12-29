@@ -6,6 +6,7 @@ import { audioEngine } from '../../services/audioEngine';
 import { getSocket } from '../../services/socketClient';
 import { timeToRelease, type ReleaseEvent } from '../bowler/BowlerController';
 import { awaitRelease } from '../bowler/releaseSignal';
+import { planSignals } from '../umpire/umpireConfig';
 import { liveMatch } from './liveMatch';
 
 const READY_SECONDS = 1.05;
@@ -117,7 +118,7 @@ export function MatchDirector() {
     } else if (liveMatch.ball && (phase === 'delivery' || phase === 'ball_in_play' || phase === 'outcome')) {
       handle(liveMatch.ball.advance(dt));
       const o = store.lastOutcome;
-      if (phase === 'outcome' && o && waitRef.current >= (o.isSix ? 3.1 : o.isBoundary || o.isWicket ? 2.5 : 1.5)) {
+      if (phase === 'outcome' && o && waitRef.current >= planSignals(o, store.score.balls).hold) {
         store.finishOrNextBall();
         if (useGameStore.getState().phase === 'game_over') send();
       }

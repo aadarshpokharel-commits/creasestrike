@@ -17,7 +17,9 @@ for (const m of g.meshes) for (const p of m.primitives) {
 }
 for (const m of g.materials) ok(m.pbrMetallicRoughness?.baseColorTexture, m.name + ' texture');
 for (const t of g.textures) { const s = t.source ?? t.extensions?.EXT_texture_webp?.source; ok(g.images[s]?.bufferView !== undefined, 'image embedded'); }
-const want = ['idle', 'run_up', 'gather', 'delivery_stride', 'ball_release', 'follow_through', 'return', 'celebrate'];
+const want = file.includes('umpire')
+  ? ['idle', 'four_signal', 'six_signal', 'out_signal', 'no_ball_signal', 'wide_signal', 'dead_ball', 'over_signal', 'walk', 'return_to_idle']
+  : ['idle', 'run_up', 'gather', 'delivery_stride', 'ball_release', 'follow_through', 'return', 'celebrate'];
 const clips = g.animations.map((a) => { let d = 0, q = 0; for (const s of a.samplers) { const t = read(s.input), v = read(s.output); d = Math.max(d, t.at(-1)); ok(v.every(Number.isFinite), a.name + ' values'); q++; } return `${a.name} ${d.toFixed(3)}s ${q}ch`; });
 for (const w of want) ok(g.animations.some((a) => a.name === w), 'clip ' + w); ok(g.animations.length === want.length, 'extra clips');
 console.log(JSON.stringify({ MB: +(b.length / 1e6).toFixed(2), tris, verts, min: lo.map((x) => +x.toFixed(3)), max: hi.map((x) => +x.toFixed(3)), joints: g.skins.map((s) => s.joints.length), images: g.images.map((i) => `${i.name} ${(g.bufferViews[i.bufferView].byteLength / 1024) | 0}K`), clips, jointNames: g.skins[0].joints.map((j) => g.nodes[j].name).join(' ') }, null, 1));

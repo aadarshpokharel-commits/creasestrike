@@ -190,7 +190,7 @@ export function FirstPersonBat() {
 
     // Hide bat cleanly during the orbiting main menu if desired — OR keep it subtly lowered for hero vibe
     const isMenu = phase === 'menu' || phase === 'connecting';
-    root.visible = !isMenu && !liveMatch.lookingBack;
+    root.visible = !isMenu && !liveMatch.lookingBack && !liveMatch.watchingUmpire;
     if (isMenu) return;
 
     // Lock root directly to camera world transform (true FPS viewmodel!)
