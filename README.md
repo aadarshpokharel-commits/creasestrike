@@ -102,7 +102,13 @@ npm start           # serve the built game on port 3001
 
 The tests cover ball flight, bat contact, fielding, the laws, 300 complete simulated innings, pausing, swing recognition, phone connections, the bowler's timing, the umpire's signals, twelve fielding situations, and how closely the fielder model's hands match the simulated ones, and that the bat model has the outline the simulation uses. The server has no automated tests. To print the balance of each shot and timing, run `npx tsx shared/src/__tests__/balance.mts`.
 
-To host the game, run `npm run build` and `npm start` behind an HTTPS proxy that supports WebSockets.
+## Put it online
+
+**Everything on one host.** Use a host that keeps a Node.js server running. Build with `npm ci --include=dev && npm run build`, start with `npm start`, and set `HTTPS_PORT=0` because the host supplies HTTPS. This runs the game, phone pairing and the leaderboard.
+
+**Page on Vercel.** Set the project's Root Directory to `client`; [client/vercel.json](client/vercel.json) does the rest. This gives keyboard, mouse and touch play only. Phone pairing and the leaderboard need the server running on another host: set `VITE_SERVER_URL` in Vercel to that server's HTTPS address and deploy again.
+
+The leaderboard is kept in a file on the server, so hosts that clear their disk will reset it.
 
 ## Known limitations
 

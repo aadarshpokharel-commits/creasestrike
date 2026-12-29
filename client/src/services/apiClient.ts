@@ -1,4 +1,5 @@
 import type { GameMode, LeaderboardAggregate, LeaderboardEntry } from '@creasestrike/shared';
+import { SERVER_URL } from './serverUrl';
 
 export interface NetworkInfoResponse {
   primaryIp: string;
@@ -13,7 +14,7 @@ export interface NetworkInfoResponse {
 
 export async function fetchNetworkInfo(): Promise<NetworkInfoResponse | null> {
   try {
-    const res = await fetch('/api/network-info');
+    const res = await fetch(SERVER_URL + '/api/network-info');
     if (!res.ok) return null;
     return await res.json();
   } catch {
@@ -47,7 +48,7 @@ export async function fetchLeaderboardData(
 ): Promise<{ entries: LeaderboardEntry[]; players: LeaderboardAggregate[] }> {
   try {
     const q = mode ? `?mode=${encodeURIComponent(mode)}` : '';
-    const res = await fetch(`/api/leaderboard${q}`);
+    const res = await fetch(`${SERVER_URL}/api/leaderboard${q}`);
     if (!res.ok) return { entries: [], players: [] };
     const data = await res.json();
     return {
@@ -70,7 +71,7 @@ export async function submitLeaderboardEntry(payload: {
   bestDistance: number;
 }): Promise<LeaderboardEntry | null> {
   try {
-    const res = await fetch('/api/leaderboard', {
+    const res = await fetch(SERVER_URL + '/api/leaderboard', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),

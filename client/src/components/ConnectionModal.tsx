@@ -165,8 +165,12 @@ export function ConnectionModal({
 
             {serverDown ? (
               <p className="text-xs leading-relaxed text-slate-300">
-                The code needs the game server. Start it with <code className="font-mono text-emerald-300">npm run dev</code> in
-                the game’s folder. The code appears here by itself once it is running.
+                {import.meta.env.DEV ? (
+                  <>The code needs the game server. Start it with <code className="font-mono text-emerald-300">npm run dev</code> in the game’s folder. </>
+                ) : (
+                  <>Phone play needs the game server, and this site cannot reach one. Keyboard play works without it. </>
+                )}
+                The code appears here by itself once the server is running.
               </p>
             ) : (
             <ol className="space-y-1.5 text-xs leading-relaxed text-slate-300">
