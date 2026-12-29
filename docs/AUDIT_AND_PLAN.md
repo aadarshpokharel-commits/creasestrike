@@ -89,7 +89,7 @@ Each ends with a Git checkpoint, the tests, and an inspected run of the game.
 | 5 (done) | Swept bat-ball collision, edges, shot types | Contact comes from bat and ball positions |
 | 6 (done) | Fielding, catching, throwing, running, all dismissals, innings and overs | Every run traces to an event; bugs 9-11 fixed |
 | 7 | Local HTTPS, session recovery, latency correction, orientation-based swing | Confirmed on **your** phone |
-| 8 | Stadium, crowd, turf, lighting, audio | Reviewed against the screenshot |
+| 8 (audio remains) | Stadium, crowd, turf, lighting, audio | Reviewed against the screenshot |
 | 9 | Full-match tests, performance, README correction | Suite passes; frame rate recorded |
 
 **Recommended order: 4, 5, 6, then 2, 3, 7, 8, 9.** Animations and umpire signals should be driven by simulation events, so building them first means wiring them twice.

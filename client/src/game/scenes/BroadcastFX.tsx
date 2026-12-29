@@ -1,5 +1,6 @@
 import { Environment, Lightformer } from '@react-three/drei';
-import { EffectComposer, DepthOfField, Vignette } from '@react-three/postprocessing';
+import { EffectComposer, Bloom, ToneMapping, Vignette } from '@react-three/postprocessing';
+import { ToneMappingMode } from 'postprocessing';
 import type { GraphicsQuality, LightingPreset } from '@creasestrike/shared';
 
 /**
@@ -54,8 +55,8 @@ export function BroadcastEnvironment({ lightingPreset }: { lightingPreset: Light
       {/* Subtle green turf ground bounce (huge realism boost on underside of shoes, pads & chin!) */}
       <Lightformer
         form="rect"
-        intensity={0.75}
-        color="#2f7a2b"
+        intensity={0.6}
+        color="#69705a"
         position={[0, -6, 0]}
         rotation={[-Math.PI / 2, 0, 0]}
         scale={[30, 30, 1]}
@@ -66,20 +67,16 @@ export function BroadcastEnvironment({ lightingPreset }: { lightingPreset: Light
 
 /**
  * Broadcast television post-processing:
- * Subtle Depth-of-Field bokeh gently blurs the distant crowd while keeping pitch, bowler & bat crisp.
+ * Smooth edges, a glow round the floodlights, and the same film-like tone curve the other presets use.
  * Enabled automatically on `high` / `ultra` graphics presets; bypassed on `low` / `medium` for speed.
  */
 export function BroadcastPostFX({ quality }: { quality: GraphicsQuality }) {
   if (quality === 'low' || quality === 'medium') return null;
 
   return (
-    <EffectComposer multisampling={quality === 'ultra' ? 4 : 0}>
-      <DepthOfField
-        worldFocusDistance={18}
-        worldFocusRange={24}
-        focalLength={0.024}
-        bokehScale={quality === 'ultra' ? 1.6 : 1.15}
-      />
+    <EffectComposer multisampling={4}>
+      <Bloom mipmapBlur intensity={0.55} luminanceThreshold={1.25} luminanceSmoothing={0.35} radius={0.62} />
+      <ToneMapping mode={ToneMappingMode.ACES_FILMIC} />
       <Vignette eskil={false} offset={0.32} darkness={0.28} />
     </EffectComposer>
   );

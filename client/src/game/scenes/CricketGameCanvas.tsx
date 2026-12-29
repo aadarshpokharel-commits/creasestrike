@@ -3,6 +3,7 @@ import { Canvas } from '@react-three/fiber';
 import * as THREE from 'three';
 import { PITCH, type GraphicsQuality } from '@creasestrike/shared';
 import { StadiumScene } from './StadiumScene';
+import { LIGHTING } from './lighting';
 import { BroadcastEnvironment, BroadcastPostFX } from './BroadcastFX';
 import { RiggedCricketTeam } from '../entities/RiggedCricketer';
 import { FirstPersonBat } from '../entities/FirstPersonBat';
@@ -59,17 +60,19 @@ export function CricketGameCanvas() {
           key={graphicsQuality === 'low' ? 'low' : 'std'}
           shadows={graphicsQuality !== 'low'}
           dpr={DPR_BY_QUALITY[graphicsQuality]}
-          camera={{ position: [0.0, 1.66, 9.15], fov: 56, near: 0.08, far: 360 }}
+          camera={{ position: [0.0, 1.66, 9.15], fov: 56, near: 0.08, far: 420 }}
           gl={{
             antialias: graphicsQuality !== 'low',
             powerPreference: 'high-performance',
             toneMapping: THREE.ACESFilmicToneMapping,
-            toneMappingExposure: lightingPreset === 'night' ? 1.1 : 1.04,
+            toneMappingExposure: LIGHTING[lightingPreset].exposure,
             outputColorSpace: THREE.SRGBColorSpace,
           }}
         >
           <BroadcastEnvironment lightingPreset={lightingPreset} />
-          <StadiumScene />
+          <Suspense fallback={null}>
+            <StadiumScene />
+          </Suspense>
           <Wickets z={PITCH.BOWLER_STUMPS_Z} hit={stumpsBreak?.end === 'bowler' ? stumpsBreak : null} />
           <Wickets z={PITCH.STRIKER_STUMPS_Z} hit={stumpsBreak?.end === 'striker' ? stumpsBreak : null} />
           <Suspense fallback={null}>
@@ -78,7 +81,9 @@ export function CricketGameCanvas() {
           {/* The clock runs first, then the camera, then everything drawn from them */}
           <MatchDirector />
           <CameraController />
-          <FirstPersonBat />
+          <Suspense fallback={null}>
+            <FirstPersonBat />
+          </Suspense>
           <CricketBall />
           <BroadcastPostFX quality={graphicsQuality} />
         </Canvas>
