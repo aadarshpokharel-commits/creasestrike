@@ -1,6 +1,9 @@
 import { lazy, Suspense, useCallback, useEffect } from 'react';
-import type { CalibrationProgress, SettingsSync, SwingEvent } from '@creasestrike/shared';
+import { cleanBatch, cleanPose, cleanSwing, type CalibrationProgress, type DirectSignal, type MotionBatch, type SettingsSync, type SwingEvent } from '@creasestrike/shared';
 import { ServerClock } from '../services/serverClock';
+import { DirectLink } from '../services/directLink';
+import { ConnectionRenewal } from '../services/renewal';
+import { phoneRoute } from '../services/phoneRoute';
 import { playPhoneSwing } from '../game/match/phoneInput';
 import { liveMatch, toSimSwing } from '../game/match/liveMatch';
 import { CricketGameCanvas } from '../game/scenes/CricketGameCanvas';
@@ -23,6 +26,7 @@ const MotionDebugDashboard = lazy(() => import('../controller/debug/MotionDebugD
 
 const DESKTOP_KEY = 'creasestrike.desktop';
 const clock = new ServerClock(getSocket());
+const renewal = new ConnectionRenewal(getSocket(), 0.45);
 const PLAYING = ['ready', 'runup', 'delivery', 'ball_in_play', 'outcome'];
 
 /** The last session this tab owned, so a reload or a dropped connection keeps its phone. */
@@ -40,7 +44,8 @@ function claimSession(fresh = false) {
     store.setSession(res.session);
     store.setCalibrationProfile(res.profile ?? null);
     store.setConnectionStatus(res.session.controllerConnected ? 'connected' : 'connecting');
-    if (res.session.controllerConnected) syncPhoneSettings();
+    renewal.arm(res.session.sessionId, res.maxConnectionMs);
+    if (res.session.controllerConnected) { syncPhoneSettings(); phoneRoute.start(); }
   });
 }
 
@@ -92,14 +97,16 @@ export function DesktopGamePage() {
     const onConnect = () => { clock.burst(); claimSession(); };
 
     const onDisconnect = () => {
-      useGameStore.getState().setConnectionStatus('disconnected');
+      if (!renewal.active) useGameStore.getState().setConnectionStatus('disconnected');
     };
 
     const onSessionConnected = ({ session }: { session: NonNullable<ReturnType<typeof useGameStore.getState>['session']> }) => {
+      const wasThere = useGameStore.getState().session?.controllerConnected;
       useGameStore.getState().setSession(session);
       useGameStore.getState().setConnectionStatus('connected');
       syncPhoneSettings();
-      audioEngine.playClick();
+      direct.start();
+      if (!wasThere) audioEngine.playClick();
     };
 
     const onControllerReady = (payload: {
@@ -147,6 +154,8 @@ export function DesktopGamePage() {
 
     const onPeerDisconnected = (payload: { role: 'desktop' | 'controller' }) => {
       if (payload.role === 'controller') {
+        // Its line to the server broke, but its strokes still arrive
+        if (direct.open) return;
         const store = useGameStore.getState();
         const wasPlaying = store.session?.controllerReady;
         if (store.session) {
@@ -162,6 +171,28 @@ export function DesktopGamePage() {
       }
     };
 
+    // The phone may send its strokes straight here. They get the same checks as on the server
+    const onDirect = (event: string, payload: unknown) => {
+      const p = payload as { id?: number; p?: number[]; n?: number } | null;
+      if (!p || typeof p !== 'object') return;
+      if (event === 'time') direct.send('time', { n: p.n, t: clock.now() }, true);
+      else if (event === 'swing-notice') { if (Number.isInteger(p.id)) onNotice({ id: p.id! }); }
+      else if (event === 'swing-cancel') { if (Number.isInteger(p.id)) onCancel({ id: p.id! }); }
+      else if (event === 'bat-pose') { const pose = cleanPose(p.p); if (pose) onPose({ p: pose }); }
+      else if (event === 'swing-detected') { const swing = cleanSwing(payload as SwingEvent, clock.now()); if (swing && swing !== 'stale') handleSwing(swing); }
+      else if (event === 'motion-samples') {
+        const batch = cleanBatch(payload as MotionBatch, useGameStore.getState().session?.sessionId ?? '');
+        if (batch) phoneRoute.samples(batch);
+      }
+    };
+    const direct = new DirectLink(
+      (s) => { const sessionId = useGameStore.getState().session?.sessionId; if (sessionId) socket.emit('direct-signal', { ...s, sessionId }); },
+      (m) => onDirect(m.event, m.payload),
+    );
+    phoneRoute.isDirect = () => direct.open;
+    phoneRoute.start = () => direct.start();
+    const onSignal = (s: DirectSignal) => void direct.receive(s);
+
     const onSettings = (p: SettingsSync) => useGameStore.getState().updateSettings({ motion: p.motion, handedness: p.handedness });
     const onProgress = (p: { progress: CalibrationProgress }) => useGameStore.getState().setCalibrationProgress(p.progress);
     const onNotice = (p: { id: number }) => { if (useGameStore.getState().phase === 'delivery') liveMatch.ball?.expectMotion(p.id); };
@@ -172,6 +203,12 @@ export function DesktopGamePage() {
       useGameStore.getState().setConnectionStatus('session_expired');
     };
 
+    // Between balls, and in the menus, a short break in the connection harms nobody
+    const stopWatching = useGameStore.subscribe((s, before) => {
+      if (s.phase !== before.phase && !['runup', 'delivery', 'ball_in_play'].includes(s.phase)) renewal.quiet();
+    });
+
+    socket.on('direct-signal', onSignal);
     socket.on('connect', onConnect);
     socket.on('disconnect', onDisconnect);
     socket.on('connect_error', onDisconnect);
@@ -200,6 +237,9 @@ export function DesktopGamePage() {
     return () => {
       window.clearInterval(hb);
       clock.stop();
+      stopWatching();
+      direct.close();
+      socket.off('direct-signal', onSignal);
       socket.off('connect', onConnect);
       socket.off('disconnect', onDisconnect);
       socket.off('connect_error', onDisconnect);

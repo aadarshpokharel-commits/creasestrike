@@ -14,3 +14,4 @@ export * from './sim/catchDetection.js';
 export * from './sim/fielderAI.js';
 export * from './sim/fielderManager.js';
 export * from './sim/matchBall.js';
+export * from './motion/sanitize.js';

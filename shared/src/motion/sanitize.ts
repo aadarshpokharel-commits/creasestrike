@@ -1,11 +1,15 @@
-import type { CalibrationProfile, CalibrationProgress, MotionBatch, MotionSwing, ShotType, SwingDirection, SwingEvent, Triple } from '@creasestrike/shared';
+import type { MotionBatch } from '../events/socket.js';
+import type { ShotType, SwingDirection, SwingEvent } from '../types/game.js';
+import type { CalibrationProfile, CalibrationProgress, MotionSwing, Triple } from './motion.js';
+
+// Checks on what a phone sends. The server uses them, and so does the game page for messages that reach it directly.
 
 const DIRECTIONS = new Set<SwingDirection>(['straight', 'left', 'right', 'up', 'down', 'pull', 'cut', 'late_cut']);
 const MOTION_SHOTS = new Set<ShotType>([
   'straight_drive', 'cover_drive', 'on_drive', 'lofted_shot', 'pull_shot', 'hook_shot', 'sweep_shot', 'cut_shot', 'square_cut', 'late_cut', 'defensive',
 ]);
 /** A swing this old is about a ball that has gone, ms. */
-export const STALE_MS = 700;
+export const STALE_SWING_MS = 700;
 
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
@@ -20,7 +24,7 @@ export function cleanSwing(raw: SwingEvent, now = Date.now()): SwingEvent | 'sta
     const cleaned = cleanMotion(raw.motion);
     if (!cleaned) return null;
     // Two-way: a wrong clock must not put a swing in the future either
-    if (Math.abs(now - cleaned.impactAt) > STALE_MS) return 'stale';
+    if (Math.abs(now - cleaned.impactAt) > STALE_SWING_MS) return 'stale';
     motion = cleaned;
   } else if (raw.intensity < 0.08) return null;
   return {

@@ -21,8 +21,12 @@ export interface MotionBatch {
   hz: number;
 }
 
+/** One step in setting up a direct link between the phone and the game page, bypassing the server. */
+export interface DirectSignal { sessionId: string; kind: 'offer' | 'answer' | 'ice'; /** Which attempt this belongs to. */ attempt: number; data: string }
+
 /** Messages that mean the same in both directions. */
 interface MotionEvents {
+  'direct-signal': (payload: DirectSignal) => void;
   'swing-notice': (payload: { sessionId: string; id: number }) => void;
   'swing-cancel': (payload: { sessionId: string; id: number }) => void;
   /** Blade and face directions: six numbers. */
@@ -44,6 +48,8 @@ export interface CreateSessionAck {
   session?: SessionInfo;
   desktopToken?: string;
   profile?: CalibrationProfile | null;
+  /** Some hosts cut every connection after a while. Renew it before then. */
+  maxConnectionMs?: number;
   error?: string;
 }
 
@@ -57,11 +63,14 @@ export interface JoinSessionAck {
   ok: boolean;
   session?: SessionInfo;
   reconnectToken?: string;
+  maxConnectionMs?: number;
   error?: string;
   code?: 'NOT_FOUND' | 'EXPIRED' | 'OCCUPIED' | 'INVALID';
 }
 
 export interface ClientToServerEvents extends MotionEvents {
+  /** This connection is about to be replaced on purpose, so the other side need not be told. */
+  'renewing': (payload: { sessionId: string }, ack: (ok: boolean) => void) => void;
   'time-sync': (ack: (serverTs: number) => void) => void;
   'create-session': (
     payload: CreateSessionPayload,

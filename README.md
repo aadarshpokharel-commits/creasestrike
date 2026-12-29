@@ -84,6 +84,8 @@ All settings are optional.
 | `HOST` | `0.0.0.0` | Network interface to listen on |
 | `PUBLIC_URL` | none | Public address reported by the server for QR codes |
 | `HTTPS_PORT` | `3443` | Secure address for phones; `0` turns it off |
+| `REDIS_URL` | none | Lets several copies of the server share sessions and the leaderboard |
+| `MAX_CONNECTION_MS` | none | How long the host lets a connection live, so devices renew it in time |
 | `SESSION_TTL_MS` | `1800000` | Phone session lifetime (30 minutes) |
 | `CLIENT_DEV_PORT` | `5173` | Client port reported for QR codes during development |
 | `VITE_SERVER_URL` | same address as the page | Socket.IO server |
@@ -95,7 +97,7 @@ Set the server variables in your shell; the server does not read a `.env` file. 
 
 ```bash
 npm run typecheck   # shared, server and client
-npm test            # 121 tests
+npm test            # 130 tests
 npm run build       # production build
 npm start           # serve the built game on port 3001
 ```
@@ -106,9 +108,14 @@ The tests cover ball flight, bat contact, fielding, the laws, 300 complete simul
 
 **Everything on one host.** Use a host that keeps a Node.js server running. Build with `npm ci --include=dev && npm run build`, start with `npm start`, and set `HTTPS_PORT=0` because the host supplies HTTPS. This runs the game, phone pairing and the leaderboard.
 
-**Page on Vercel.** Set the project's Root Directory to `client`; [client/vercel.json](client/vercel.json) does the rest. This gives keyboard, mouse and touch play only. Phone pairing and the leaderboard need the server running on another host: set `VITE_SERVER_URL` in Vercel to that server's HTTPS address and deploy again.
+**On Vercel.** This takes two projects from this repository, because the page and the server deploy separately.
 
-The leaderboard is kept in a file on the server, so hosts that clear their disk will reset it.
+1. **Server project:** set Root Directory to `server`. Under **Storage**, add **Upstash for Redis** in Mumbai (`ap-south-1`) and connect it to this project, which sets `REDIS_URL` or `KV_URL`. Redeploy, then open `/api/health` on its address: it should say `"shared":true`.
+2. **Page project:** set Root Directory to `client`, and set `VITE_SERVER_URL` to the server project's address, such as `https://your-server.vercel.app`. Redeploy.
+
+Vercel cuts every connection after five minutes and may put the phone and the computer on different copies of the server. The copies therefore share sessions through Redis, and both devices renew their connections between balls. When both are on the same network, strokes travel directly between them. Otherwise they go through the server, which adds delay, so blocks in particular may arrive too late. To play far from India, change `regions` in [server/vercel.json](server/vercel.json) and keep Redis in the same place.
+
+Without Redis, the leaderboard is kept in a file on the server, so hosts that clear their disk will reset it.
 
 ## Known limitations
 

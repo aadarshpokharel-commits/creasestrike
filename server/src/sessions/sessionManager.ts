@@ -91,6 +91,15 @@ export class SessionManager {
     return session;
   }
 
+  /** Takes over a session that another copy of the server was looking after. Its game page is not connected yet. */
+  adopt(saved: ManagedSession): void {
+    const id = saved.info.sessionId;
+    this.sessions.set(id, { ...saved, desktopSocketId: null, info: { ...saved.info, desktopConnected: false } });
+    if (saved.controllerSocketId) this.socketToSession.set(saved.controllerSocketId, { sessionId: id, role: 'controller' });
+  }
+
+  all(): Iterable<ManagedSession> { return this.sessions.values(); }
+
   getSession(sessionId: string): ManagedSession | undefined {
     const id = this.normalizeId(sessionId);
     const session = this.sessions.get(id);

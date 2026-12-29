@@ -33,6 +33,8 @@ The certificate and its private key are in `server/.cert/`, which Git ignores. D
 
 **Timing.** The phone first sends a forecast while the bat is still speeding up, then the final reading. Both carry the time of impact on a clock shared through the server. The ball waits at the bat for up to 0.12 seconds for the final reading. Strokes more than 0.45 seconds old are ignored, and nothing is queued while offline.
 
+**Route.** After pairing, the phone and the game page try to link directly with WebRTC. If they can, strokes skip the server and the two compare clocks directly. No outside address service is used, so this normally needs both on the same network. Otherwise the server carries everything. The dashboard shows which under **Phone link**.
+
 **Contact.** The shot name chooses the type of stroke. Direction comes from the measured swing path and bat face, and the ball then meets the simulated bat. The name alone never decides the direction or the result.
 
 **What a phone cannot measure.** It knows its rotation well, but not its position. The game therefore moves the bat to the line of the ball, within the reach of the stroke being played. A cut still cannot reach a ball on leg stump.

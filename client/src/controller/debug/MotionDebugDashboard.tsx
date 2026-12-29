@@ -5,6 +5,7 @@ import { onPhoneSwing, phoneSwings, typicalTiming } from '../../game/match/phone
 import { syncPhoneSettings } from '../../services/phoneSettings';
 import type { ServerClock } from '../../services/serverClock';
 import { getSocket } from '../../services/socketClient';
+import { phoneRoute } from '../../services/phoneRoute';
 import { useGameStore } from '../../stores/gameStore';
 import { shotName } from '../ui/ControllerSettings';
 import { setUp } from './accuracy';
@@ -60,9 +61,11 @@ export function MotionDebugDashboard({ onClose, clock }: { onClose?: () => void;
       if (recordingNow.current) rows.current.push(...b.rows);
     };
     socket.on('motion-samples', on);
+    phoneRoute.samples = on;
     socket.emit('motion-debug', { sessionId, on: true });
     return () => {
       socket.off('motion-samples', on);
+      phoneRoute.samples = () => {};
       socket.emit('motion-debug', { sessionId, on: false });
     };
   }, [clock, session?.sessionId, session?.controllerConnected]);
@@ -138,6 +141,7 @@ export function MotionDebugDashboard({ onClose, clock }: { onClose?: () => void;
       ['Contact timing', played?.timingMs != null ? `${played.timingMs > 0 ? '+' : ''}${Math.round(played.timingMs)} ms` : '–'],
       ['Sensor rate', fresh ? `${Math.round(batch.current!.hz)} per second` : '–'],
       ['Sensor delay', fresh ? `${n(batch.current!.sensorDelayMs, 1)} ms` : '–'],
+      ['Phone link', !phone ? '–' : phoneRoute.isDirect() ? 'direct' : 'through the server'],
       ['Computer to server', Number.isNaN(clock.rtt) ? '–' : `${(clock.rtt / 2).toFixed(1)} ms`],
       ['Impact to game', played ? `${Math.round(played.delayMs)} ms` : '–'],
     );

@@ -12,7 +12,12 @@ export class ServerClock {
   private samples: Sample[] = [];
   private timer: number | undefined;
 
+  /** Asks the other device instead, when it is reachable directly: its replies are quicker and steadier. */
+  private direct: (() => Promise<number>) | null = null;
+
   constructor(private socket: TypedClientSocket) {}
+
+  askDirectly(ask: (() => Promise<number>) | null): void { this.direct = ask; this.burst(); }
 
   start(): void {
     this.stop();
@@ -41,15 +46,17 @@ export class ServerClock {
   private wake = () => { if (!document.hidden) this.burst(); };
 
   private async ping(): Promise<void> {
-    if (!this.socket.connected) return;
+    const { direct } = this;
+    if (!direct && !this.socket.connected) return;
     const sent = performance.now();
     let server: number;
     try {
-      server = await this.socket.timeout(2000).emitWithAck('time-sync');
+      server = await (direct ? direct() : this.socket.timeout(2000).emitWithAck('time-sync'));
     } catch {
       return;
     }
     const got = performance.now();
+    if (direct !== this.direct) return; // the two sources may differ by a few milliseconds
     this.samples.push({ offset: server - (sent + got) / 2, rtt: got - sent, at: got });
     this.samples = this.samples.filter((s) => got - s.at < 90_000).slice(-20);
     const best = [...this.samples].sort((a, b) => a.rtt - b.rtt).slice(0, 3);

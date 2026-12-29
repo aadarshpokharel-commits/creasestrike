@@ -1,229 +1,352 @@
+import crypto from 'node:crypto';
 import type { Server, Socket } from 'socket.io';
-import { cleanMotionSettings, type ClientToServerEvents, type ServerToClientEvents } from '@creasestrike/shared';
+import {
+  cleanBatch, cleanMotionSettings, cleanPose, cleanProfile, cleanProgress, cleanSwing,
+  type ClientToServerEvents, type ServerToClientEvents,
+} from '@creasestrike/shared';
+import type { Bus } from '../cloud/bus.js';
 import type { ManagedSession, SessionManager } from '../sessions/sessionManager.js';
-import { cleanBatch, cleanPose, cleanProfile, cleanProgress, cleanSwing } from './sanitize.js';
 
 type TypedIO = Server<ClientToServerEvents, ServerToClientEvents>;
 type TypedSocket = Socket<ClientToServerEvents, ServerToClientEvents>;
+type Out = keyof ServerToClientEvents;
+type Ack = (res: unknown) => void;
+/** Payloads come from outside, so nothing about them is certain until it has been checked. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Handler = (id: string, payload: any, ack?: Ack) => void | Promise<void>;
 
-export function registerSocketHandlers(io: TypedIO, sessions: SessionManager): void {
-  io.on('connection', (socket: TypedSocket) => {
-    /** The session this socket is the phone of. */
-    const asPhone = (id: unknown): ManagedSession | null => {
-      const session = typeof id === 'string' ? sessions.getSession(id) : undefined;
-      return session && session.controllerSocketId === socket.id ? session : null;
-    };
-    const asGame = (id: unknown): ManagedSession | null => {
-      const session = typeof id === 'string' ? sessions.getSession(id) : undefined;
-      return session && session.desktopSocketId === socket.id ? session : null;
-    };
+export interface HandlerOptions {
+  /** Links this copy of the server to the others. Without it, this copy is the only one. */
+  bus?: Bus;
+  /** How long the host lets a connection live, ms. */
+  maxConnectionMs?: number;
+}
 
-    socket.on('time-sync', (ack) => {
-      if (typeof ack === 'function') ack(Date.now());
-    });
+/** A device that said it was only renewing its connection gets this long before the other side is told, ms. */
+const RENEW_GRACE_MS = 4000;
+const SILENT_MS = 50_000;
+const RELAYED_POSE_MS = 100;
+const SIGNALS = new Set(['offer', 'answer', 'ice']);
 
-    socket.on('create-session', (payload, ack) => {
-      try {
-        const managed = sessions.createSession(
-          socket.id,
-          typeof payload?.sessionId === 'string' ? payload.sessionId : undefined,
-          typeof payload?.desktopToken === 'string' ? payload.desktopToken : undefined,
-        );
-        const { sessionId } = managed.info;
-        socket.join(sessionId);
-        ack?.({ ok: true, session: managed.info, desktopToken: managed.desktopToken, profile: managed.calibrationProfile });
-        if (managed.controllerSocketId) io.to(managed.controllerSocketId).emit('peer-reconnected', { sessionId, role: 'desktop' });
-      } catch (err) {
-        ack?.({ ok: false, error: err instanceof Error ? err.message : 'Failed to create session' });
+/**
+ * Pairs a game page with a phone.
+ *
+ * Some hosts run several copies of the server, and the two devices may reach different ones. The copy that holds the
+ * game page's connection is then the session's home and makes every decision. A copy that only has the phone passes its
+ * messages there. The session is saved after each change, so when the page reconnects elsewhere, that copy becomes home.
+ */
+export function registerSocketHandlers(io: TypedIO, sessions: SessionManager, { bus, maxConnectionMs }: HandlerOptions = {}): void {
+  const me = crypto.randomUUID();
+  const homeOf = (sessionId: string) => `cs:home:${sessionId}`;
+  const peerOf = (socketId: string) => `cs:peer:${socketId}`;
+  const savedAs = (sessionId: string) => `cs:session:${sessionId}`;
+  const warn = (err: unknown) => console.warn('[CreaseStrike Server] pairing:', err instanceof Error ? err.message : err);
+
+  /** Phones connected to this copy, and the session each belongs to. */
+  const phones = new Map<string, string>();
+  const waiting = new Map<number, Ack>();
+  const renewing = new Set<string>();
+  const poseAt = new Map<string, number>();
+  let asked = 0;
+
+  /** Resolves to false if nobody could have heard it. */
+  async function send<E extends Out>(id: string | null, event: E, payload: Parameters<ServerToClientEvents[E]>[0], volatile = false): Promise<boolean> {
+    if (!id) return false;
+    const local = io.sockets.sockets.get(id) as Socket | undefined;
+    if (local) { (volatile ? local.volatile : local).emit(event, payload); return true; }
+    return bus ? (await bus.publish(peerOf(id), JSON.stringify({ event, payload }))) > 0 : false;
+  }
+  const tell = <E extends Out>(id: string | null, event: E, payload: Parameters<ServerToClientEvents[E]>[0], volatile = false) =>
+    void send(id, event, payload, volatile).catch(warn);
+  const tellBoth = <E extends Out>(s: ManagedSession, event: E, payload: Parameters<ServerToClientEvents[E]>[0]) => {
+    tell(s.desktopSocketId, event, payload);
+    tell(s.controllerSocketId, event, payload);
+  };
+
+  const save = (s: ManagedSession) => {
+    if (bus) bus.set(savedAs(s.info.sessionId), JSON.stringify(s), s.info.expiresAt - Date.now()).catch(warn);
+  };
+  /** Stops being the home of a session, without telling anyone it ended. */
+  const release = (sessionId: string) => {
+    sessions.deleteSession(sessionId);
+    bus?.unsubscribe(homeOf(sessionId)).catch(warn);
+  };
+
+  const asPhone = (id: string, sessionId: unknown): ManagedSession | null => {
+    const s = typeof sessionId === 'string' ? sessions.getSession(sessionId) : undefined;
+    return s && s.controllerSocketId === id ? s : null;
+  };
+  const asGame = (id: string, sessionId: unknown): ManagedSession | null => {
+    const s = typeof sessionId === 'string' ? sessions.getSession(sessionId) : undefined;
+    return s && s.desktopSocketId === id ? s : null;
+  };
+  const toPhone = (event: 'ball-delivered' | 'shot-result' | 'score-update' | 'game-over'): Handler => (id, payload) => {
+    const s = asGame(id, payload?.sessionId);
+    if (s) tell(s.controllerSocketId, event, payload);
+  };
+
+  const phoneGone = (s: ManagedSession, reason: string) =>
+    tellBoth(s, 'peer-disconnected', { sessionId: s.info.sessionId, role: 'controller', reason });
+
+  const handlers: Record<string, Handler> = {
+    'time-sync': (_id, _payload, ack) => ack?.(Date.now()),
+
+    'create-session': async (id, payload, ack) => {
+      let wanted = typeof payload?.sessionId === 'string' ? sessions.normalizeId(payload.sessionId) : undefined;
+      const token = typeof payload?.desktopToken === 'string' ? payload.desktopToken : undefined;
+      if (bus && wanted && !sessions.getSession(wanted)) {
+        const saved = await bus.get(savedAs(wanted)).then((t) => (t ? JSON.parse(t) as ManagedSession : null)).catch((e) => { warn(e); return null; });
+        if (saved && token && saved.desktopToken === token) sessions.adopt(saved);
+        else if (saved) wanted = undefined; // someone else's
       }
-    });
+      const s = sessions.createSession(id, wanted, token);
+      const { sessionId } = s.info;
+      if (bus) {
+        await bus.subscribe(homeOf(sessionId), (text) => fromOtherCopy(sessionId, text)).catch(warn);
+        await bus.publish(homeOf(sessionId), JSON.stringify({ moved: me })).catch(warn);
+        save(s);
+      }
+      ack?.({ ok: true, session: s.info, desktopToken: s.desktopToken, profile: s.calibrationProfile, maxConnectionMs });
+      const phone = s.controllerSocketId;
+      if (phone && !(await send(phone, 'peer-reconnected', { sessionId, role: 'desktop' }).catch(() => true))) {
+        // The phone left while no copy was looking after the session
+        if (sessions.handleDisconnect(phone)) { phoneGone(s, 'gone'); save(s); }
+      }
+    },
 
-    socket.on('join-session', (payload, ack) => {
+    'join-session': (id, payload, ack) => {
       if (!payload?.sessionId || typeof payload.sessionId !== 'string') {
         ack?.({ ok: false, code: 'INVALID', error: 'Missing session ID.' });
         return;
       }
-      const res = sessions.joinController(
-        payload.sessionId,
-        socket.id,
-        payload.deviceLabel,
-        payload.reconnectToken,
-      );
-      if (!res.ok) {
-        ack?.({ ok: false, code: res.code, error: res.error });
-        return;
+      const text = (v: unknown) => (typeof v === 'string' ? v : undefined);
+      const res = sessions.joinController(payload.sessionId, id, text(payload.deviceLabel), text(payload.reconnectToken));
+      if (!res.ok) { ack?.({ ok: false, code: res.code, error: res.error }); return; }
+      const { session: s, reconnectToken, isReconnect } = res;
+      ack?.({ ok: true, session: s.info, reconnectToken, maxConnectionMs });
+      tellBoth(s, 'session-connected', { session: s.info });
+      if (isReconnect) tell(s.desktopSocketId, 'peer-reconnected', { sessionId: s.info.sessionId, role: 'controller' });
+      save(s);
+    },
+
+    'renewing': (id, payload, ack) => {
+      const known = Boolean(asPhone(id, payload?.sessionId) || asGame(id, payload?.sessionId));
+      if (known) {
+        renewing.add(id);
+        setTimeout(() => renewing.delete(id), 10_000).unref?.(); // it changed its mind
       }
+      ack?.(known);
+    },
 
-      const { session, reconnectToken, isReconnect } = res;
-      socket.join(session.info.sessionId);
-      ack?.({ ok: true, session: session.info, reconnectToken });
+    'controller-ready': (id, payload) => {
+      const s = asPhone(id, payload?.sessionId);
+      if (!s) return;
+      const { sessionId } = s.info;
+      s.info.controllerReady = Boolean(payload.ready);
+      if (payload.sensorMode) s.info.controllerSensorMode = payload.sensorMode;
+      if (payload.battery !== undefined) s.info.controllerBattery = payload.battery;
+      tellBoth(s, 'controller-ready', { sessionId, ready: s.info.controllerReady, sensorMode: payload.sensorMode, battery: payload.battery });
+      save(s);
+    },
 
-      // Notify desktop and controller
-      io.to(session.info.sessionId).emit('session-connected', { session: session.info });
-      if (isReconnect && session.desktopSocketId) {
-        io.to(session.desktopSocketId).emit('peer-reconnected', {
-          sessionId: session.info.sessionId,
-          role: 'controller',
-        });
-      }
-    });
+    'controller-status': (id, payload) => {
+      const s = asPhone(id, payload?.sessionId);
+      if (!s) return;
+      if (payload.sensorMode) s.info.controllerSensorMode = payload.sensorMode;
+      if (payload.battery !== undefined) s.info.controllerBattery = payload.battery;
+      tell(s.desktopSocketId, 'controller-status', payload);
+    },
 
-    socket.on('controller-ready', (payload) => {
-      const session = sessions.getSession(payload?.sessionId);
-      if (!session || session.controllerSocketId !== socket.id) return;
-      session.info.controllerReady = Boolean(payload.ready);
-      if (payload.sensorMode) session.info.controllerSensorMode = payload.sensorMode;
-      if (payload.battery !== undefined) session.info.controllerBattery = payload.battery;
-      io.to(session.info.sessionId).emit('controller-ready', {
-        sessionId: session.info.sessionId,
-        ready: session.info.controllerReady,
-        sensorMode: payload.sensorMode,
-        battery: payload.battery,
-      });
-    });
-
-    socket.on('controller-status', (payload) => {
-      const session = sessions.getSession(payload?.sessionId);
-      if (!session || session.controllerSocketId !== socket.id) return;
-      if (payload.sensorMode) session.info.controllerSensorMode = payload.sensorMode;
-      if (payload.battery !== undefined) session.info.controllerBattery = payload.battery;
-      if (session.desktopSocketId) {
-        io.to(session.desktopSocketId).emit('controller-status', payload);
-      }
-    });
-
-    socket.on('settings-sync', (payload) => {
-      const phone = asPhone(payload?.sessionId);
-      const session = phone ?? asGame(payload?.sessionId);
-      const to = phone ? session?.desktopSocketId : session?.controllerSocketId;
-      if (!session || !to) return;
-      io.to(to).emit('settings-sync', {
-        sessionId: session.info.sessionId,
+    'settings-sync': (id, payload) => {
+      const phone = asPhone(id, payload?.sessionId);
+      const s = phone ?? asGame(id, payload?.sessionId);
+      if (!s) return;
+      tell(phone ? s.desktopSocketId : s.controllerSocketId, 'settings-sync', {
+        sessionId: s.info.sessionId,
         motion: cleanMotionSettings(payload.motion),
         handedness: payload.handedness === 'left' ? 'left' : 'right',
       });
-    });
+    },
 
-    socket.on('calibration-start', (payload) => {
-      const session = asPhone(payload?.sessionId);
-      if (!session) return;
-      session.info.controllerCalibrated = false;
-      io.to(session.info.sessionId).emit('calibration-start', { sessionId: session.info.sessionId });
-    });
+    'calibration-start': (id, payload) => {
+      const s = asPhone(id, payload?.sessionId);
+      if (!s) return;
+      s.info.controllerCalibrated = false;
+      tellBoth(s, 'calibration-start', { sessionId: s.info.sessionId });
+    },
 
-    socket.on('calibration-progress', (payload) => {
-      const session = asPhone(payload?.sessionId);
+    'calibration-progress': (id, payload) => {
+      const s = asPhone(id, payload?.sessionId);
       const progress = cleanProgress(payload?.progress);
-      if (!session?.desktopSocketId || !progress) return;
-      io.to(session.desktopSocketId).emit('calibration-progress', { sessionId: session.info.sessionId, progress });
-    });
+      if (s && progress) tell(s.desktopSocketId, 'calibration-progress', { sessionId: s.info.sessionId, progress });
+    },
 
-    socket.on('calibration-complete', (payload) => {
-      const session = asPhone(payload?.sessionId);
+    'calibration-complete': (id, payload) => {
+      const s = asPhone(id, payload?.sessionId);
       const profile = cleanProfile(payload?.profile);
-      if (!session || !profile) return;
-      session.info.controllerCalibrated = true;
-      session.calibrationProfile = profile;
-      io.to(session.info.sessionId).emit('calibration-complete', { sessionId: session.info.sessionId, profile });
-    });
+      if (!s || !profile) return;
+      s.info.controllerCalibrated = true;
+      s.calibrationProfile = profile;
+      tellBoth(s, 'calibration-complete', { sessionId: s.info.sessionId, profile });
+      save(s);
+    },
 
-    socket.on('swing-notice', (payload) => {
-      const session = asPhone(payload?.sessionId);
-      if (session?.desktopSocketId && Number.isInteger(payload.id)) {
-        io.to(session.desktopSocketId).emit('swing-notice', { sessionId: session.info.sessionId, id: payload.id });
-      }
-    });
+    'swing-notice': (id, payload) => {
+      const s = asPhone(id, payload?.sessionId);
+      if (s && Number.isInteger(payload.id)) tell(s.desktopSocketId, 'swing-notice', { sessionId: s.info.sessionId, id: payload.id });
+    },
 
-    socket.on('swing-cancel', (payload) => {
-      const session = asPhone(payload?.sessionId);
-      if (session?.desktopSocketId && Number.isInteger(payload.id)) {
-        io.to(session.desktopSocketId).emit('swing-cancel', { sessionId: session.info.sessionId, id: payload.id });
-      }
-    });
+    'swing-cancel': (id, payload) => {
+      const s = asPhone(id, payload?.sessionId);
+      if (s && Number.isInteger(payload.id)) tell(s.desktopSocketId, 'swing-cancel', { sessionId: s.info.sessionId, id: payload.id });
+    },
 
     // Only the newest position matters, so a slow connection may skip some
-    socket.on('bat-pose', (payload) => {
-      const session = asPhone(payload?.sessionId);
+    'bat-pose': (id, payload) => {
+      const s = asPhone(id, payload?.sessionId);
       const p = cleanPose(payload?.p);
-      if (session?.desktopSocketId && p) io.to(session.desktopSocketId).volatile.emit('bat-pose', { sessionId: session.info.sessionId, p });
-    });
+      if (s && p) tell(s.desktopSocketId, 'bat-pose', { sessionId: s.info.sessionId, p }, true);
+    },
 
-    socket.on('motion-debug', (payload) => {
-      const session = asGame(payload?.sessionId);
-      if (session?.controllerSocketId) {
-        io.to(session.controllerSocketId).emit('motion-debug', { sessionId: session.info.sessionId, on: payload.on === true });
-      }
-    });
+    'motion-debug': (id, payload) => {
+      const s = asGame(id, payload?.sessionId);
+      if (s) tell(s.controllerSocketId, 'motion-debug', { sessionId: s.info.sessionId, on: payload.on === true });
+    },
 
-    socket.on('motion-samples', (payload) => {
-      const session = asPhone(payload?.sessionId);
-      const batch = session && cleanBatch(payload, session.info.sessionId);
-      if (session?.desktopSocketId && batch) io.to(session.desktopSocketId).emit('motion-samples', batch);
-    });
+    'motion-samples': (id, payload) => {
+      const s = asPhone(id, payload?.sessionId);
+      const batch = s && cleanBatch(payload, s.info.sessionId);
+      if (s && batch) tell(s.desktopSocketId, 'motion-samples', batch);
+    },
 
-    socket.on('swing-detected', (rawEvent) => {
-      const clean = cleanSwing(rawEvent);
-      if (!clean) {
-        socket.emit('server-error', { message: 'Ignored malformed swing event.', code: 'BAD_SWING' });
-        return;
-      }
+    'direct-signal': (id, payload) => {
+      const phone = asPhone(id, payload?.sessionId);
+      const s = phone ?? asGame(id, payload?.sessionId);
+      if (!s || !SIGNALS.has(payload.kind) || !Number.isInteger(payload.attempt) || typeof payload.data !== 'string' || payload.data.length > 20_000) return;
+      tell(phone ? s.desktopSocketId : s.controllerSocketId, 'direct-signal', {
+        sessionId: s.info.sessionId, kind: payload.kind, attempt: payload.attempt, data: payload.data,
+      });
+    },
+
+    'swing-detected': (id, raw) => {
+      const clean = cleanSwing(raw);
+      if (!clean) { tell(id, 'server-error', { message: 'Ignored malformed swing event.', code: 'BAD_SWING' }); return; }
       if (clean === 'stale') return;
-      const session = sessions.getSession(clean.sessionId);
-      if (!session) {
-        socket.emit('session-expired', { sessionId: clean.sessionId });
-        return;
-      }
-      if (session.controllerSocketId !== socket.id || !session.desktopSocketId) return;
-      if (!sessions.canAcceptSwing(session, clean.motion?.id ?? null)) return;
-      io.to(session.desktopSocketId).emit('swing-detected', clean);
-    });
+      const s = sessions.getSession(clean.sessionId);
+      if (!s) { tell(id, 'session-expired', { sessionId: clean.sessionId }); return; }
+      if (s.controllerSocketId !== id || !s.desktopSocketId) return;
+      if (!sessions.canAcceptSwing(s, clean.motion?.id ?? null)) return;
+      tell(s.desktopSocketId, 'swing-detected', clean);
+    },
 
-    socket.on('ball-delivered', (payload) => {
-      const session = sessions.getSession(payload?.sessionId);
-      if (!session || session.desktopSocketId !== socket.id) return;
-      if (session.controllerSocketId) {
-        io.to(session.controllerSocketId).emit('ball-delivered', payload);
-      }
-    });
+    'ball-delivered': toPhone('ball-delivered'),
+    'shot-result': toPhone('shot-result'),
+    'score-update': toPhone('score-update'),
+    'game-over': toPhone('game-over'),
 
-    socket.on('shot-result', (payload) => {
-      const session = sessions.getSession(payload?.sessionId);
-      if (!session || session.desktopSocketId !== socket.id) return;
-      if (session.controllerSocketId) {
-        io.to(session.controllerSocketId).emit('shot-result', payload);
-      }
-    });
-
-    socket.on('score-update', (payload) => {
-      const session = sessions.getSession(payload?.sessionId);
-      if (!session || session.desktopSocketId !== socket.id) return;
-      if (session.controllerSocketId) {
-        io.to(session.controllerSocketId).emit('score-update', payload);
-      }
-    });
-
-    socket.on('game-over', (payload) => {
-      const session = sessions.getSession(payload?.sessionId);
-      if (!session || session.desktopSocketId !== socket.id) return;
-      if (session.controllerSocketId) {
-        io.to(session.controllerSocketId).emit('game-over', payload);
-      }
-    });
-
-    socket.on('heartbeat', (payload) => {
+    'heartbeat': (id, payload) => {
       if (!payload?.sessionId || !payload?.role) return;
-      sessions.recordHeartbeat(socket.id, payload.role, payload.sessionId);
-      socket.emit('heartbeat-ack', { serverTs: Date.now() });
-    });
+      const known = sessions.recordHeartbeat(id, payload.role, payload.sessionId);
+      tell(id, 'heartbeat-ack', { serverTs: Date.now() });
+      if (known && payload.role === 'desktop') save(sessions.getSession(payload.sessionId)!);
+    },
 
+    'disconnect': (id, reason) => {
+      const planned = renewing.delete(id);
+      const wasReady = [...sessions.all()].find((s) => s.controllerSocketId === id)?.info.controllerReady ?? false;
+      const gone = sessions.handleDisconnect(id);
+      if (!gone) return;
+      const { session: s, role } = gone;
+      const { sessionId } = s.info;
+      const away = () => (role === 'controller' ? !s.info.controllerConnected : !s.info.desktopConnected);
+      const report = () => tellBoth(s, 'peer-disconnected', { sessionId, role, reason: String(reason) });
+      if (planned && role === 'controller') s.info.controllerReady = wasReady;
+      if (!planned) report();
+      else if (!bus || role === 'controller') {
+        setTimeout(() => { if (away() && sessions.getSession(sessionId) === s) { s.info.controllerReady &&= role !== 'controller'; report(); } }, RENEW_GRACE_MS).unref?.();
+      }
+      save(s);
+      // The page may come back to any copy. Keeping a second, ageing record here would mislead its phone
+      if (bus && role === 'desktop') release(sessionId);
+    },
+  };
+
+  const run = (event: string, id: string, payload: unknown, ack?: Ack) => {
+    void Promise.resolve().then(() => handlers[event](id, payload, ack)).catch((err) => {
+      warn(err);
+      if (event === 'create-session' || event === 'join-session') ack?.({ ok: false, code: 'INVALID', error: 'The server could not do that. Try again.' });
+    });
+  };
+
+  /** News for a session whose home is here. */
+  function fromOtherCopy(sessionId: string, text: string): void {
+    const m = JSON.parse(text) as { moved?: string; from: string; event: string; payload: unknown; n?: number };
+    if (m.moved) { if (m.moved !== me) release(sessionId); return; }
+    if (!Object.hasOwn(handlers, m.event)) return;
+    run(m.event, m.from, m.payload, m.n ? (res) => void bus!.publish(peerOf(m.from), JSON.stringify({ answers: m.n, res })).catch(warn) : undefined);
+  }
+
+  /** Passes a phone's message to its session's home. */
+  async function forward(socket: TypedSocket, sessionId: string, event: string, payload: unknown, ack?: Ack): Promise<void> {
+    let n: number | undefined;
+    if (ack) {
+      const mine = n = ++asked;
+      waiting.set(mine, ack);
+      setTimeout(() => {
+        if (waiting.delete(mine) && event === 'join-session') ack({ ok: false, code: 'NOT_FOUND', error: 'The game did not answer. Trying again.' });
+      }, 3000).unref?.();
+    }
+    const heard = await bus!.publish(homeOf(sessionId), JSON.stringify({ from: socket.id, event, payload, n }));
+    if (heard > 0) return;
+    if (n) waiting.delete(n);
+    if (event === 'join-session') ack!({ ok: false, code: 'NOT_FOUND', error: 'Waiting for the game on your computer. If this stays, scan a fresh QR code.' });
+    if (event === 'heartbeat') socket.emit('peer-disconnected', { sessionId, role: 'desktop', reason: 'gone' });
+  }
+
+  async function phoneArrives(socket: TypedSocket, sessionId: string): Promise<void> {
+    const known = phones.has(socket.id);
+    phones.set(socket.id, sessionId);
+    if (known) return;
+    await bus!.subscribe(peerOf(socket.id), (text) => {
+      const m = JSON.parse(text) as { event: Out; payload: never; answers?: number; res?: unknown };
+      if (m.answers) { waiting.get(m.answers)?.(m.res); waiting.delete(m.answers); return; }
+      (socket as Socket).emit(m.event, m.payload);
+    });
+  }
+
+  io.on('connection', (socket: TypedSocket) => {
+    const { id } = socket;
+    const receive = async (event: string, payload: unknown, ack?: Ack) => {
+      if (!bus) { run(event, id, payload, ack); return; }
+      if (event === 'join-session') {
+        const wanted = (payload as { sessionId?: unknown } | null)?.sessionId;
+        if (typeof wanted === 'string') await phoneArrives(socket, sessions.normalizeId(wanted));
+      }
+      const home = phones.get(id);
+      if (!home || sessions.getSession(home)) { run(event, id, payload, ack); return; }
+      if (event === 'bat-pose') { // each relayed message costs a Redis command
+        const now = Date.now();
+        if (now - (poseAt.get(id) ?? 0) < RELAYED_POSE_MS) return;
+        poseAt.set(id, now);
+      }
+      await forward(socket, home, event, payload, ack);
+    };
+
+    for (const event of Object.keys(handlers)) {
+      if (event === 'disconnect') continue;
+      (socket as Socket).on(event, (...args: unknown[]) => {
+        const last = args[args.length - 1];
+        const ack = typeof last === 'function' ? (last as Ack) : undefined;
+        receive(event, ack && args.length === 1 ? undefined : args[0], ack).catch((err) => {
+          warn(err);
+          if (event === 'join-session') ack?.({ ok: false, code: 'NOT_FOUND', error: 'The server is having trouble. Trying again.' });
+        });
+      });
+    }
     socket.on('disconnect', (reason) => {
-      const result = sessions.handleDisconnect(socket.id);
-      if (!result) return;
-      const { session, role } = result;
-      io.to(session.info.sessionId).emit('peer-disconnected', {
-        sessionId: session.info.sessionId,
-        role,
-        reason,
+      receive('disconnect', reason).catch(warn).finally(() => {
+        poseAt.delete(id);
+        if (phones.delete(id)) bus?.unsubscribe(peerOf(id)).catch(warn);
       });
     });
   });
@@ -231,9 +354,17 @@ export function registerSocketHandlers(io: TypedIO, sessions: SessionManager): v
   // Periodic cleanup of expired sessions
   const cleanupTimer = setInterval(() => {
     for (const id of sessions.getExpiredSessions()) {
-      io.to(id).emit('session-expired', { sessionId: id });
-      sessions.deleteSession(id);
+      for (const s of sessions.all()) if (s.info.sessionId === id) tellBoth(s, 'session-expired', { sessionId: id });
+      if (bus) release(id); else sessions.deleteSession(id);
     }
-  }, 30_000);
+    // A copy that stops suddenly cannot say that its phone has gone
+    for (const s of sessions.all()) {
+      const phone = s.controllerSocketId;
+      if (!phone || io.sockets.sockets.has(phone) || Date.now() - s.lastHeartbeatController < SILENT_MS) continue;
+      sessions.handleDisconnect(phone);
+      phoneGone(s, 'silent');
+      save(s);
+    }
+  }, 15_000);
   cleanupTimer.unref?.();
 }

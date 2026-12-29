@@ -1,16 +1,31 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import type { Bus } from '../cloud/bus.js';
 import type { GameMode, LeaderboardAggregate, LeaderboardEntry } from '@creasestrike/shared';
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const FILE_PATH = path.join(DATA_DIR, 'leaderboard.json');
 
+const SHARED_KEY = 'cs:leaderboard';
+const MOST = 500;
+
+/** Kept in a file, or in Redis when several copies of the server share it. */
 export class LeaderboardStore {
   private entries: LeaderboardEntry[] = [];
 
-  constructor() {
-    this.load();
+  constructor(private bus?: Bus) {
+    if (!bus) this.load();
+  }
+
+  /** Catches up with scores added through other copies of the server. */
+  async refresh(): Promise<void> {
+    if (!this.bus) return;
+    try {
+      this.entries = (await this.bus.allOf(SHARED_KEY)).map((t) => JSON.parse(t) as LeaderboardEntry);
+    } catch (err) {
+      console.warn('[CreaseStrike Server] leaderboard:', err instanceof Error ? err.message : err);
+    }
   }
 
   private load(): void {
@@ -84,7 +99,8 @@ export class LeaderboardStore {
       .slice(0, Math.min(100, Math.max(1, limit)));
   }
 
-  add(input: Omit<LeaderboardEntry, 'id' | 'createdAt' | 'strikeRate'>): LeaderboardEntry {
+  async add(input: Omit<LeaderboardEntry, 'id' | 'createdAt' | 'strikeRate'>): Promise<LeaderboardEntry> {
+    await this.refresh();
     const playerName = input.playerName.trim().slice(0, 24) || 'Striker';
     const runs = Math.max(0, Math.min(999, Math.round(input.runs)));
     const balls = Math.max(1, Math.min(999, Math.round(input.balls)));
@@ -110,10 +126,12 @@ export class LeaderboardStore {
 
     this.entries.push(entry);
     this.entries.sort((a, b) => b.runs - a.runs || b.strikeRate - a.strikeRate);
-    if (this.entries.length > 500) {
-      this.entries = this.entries.slice(0, 500);
-    }
-    this.save();
+    const dropped = this.entries.slice(MOST);
+    this.entries = this.entries.slice(0, MOST);
+    if (this.bus) {
+      await this.bus.addTo(SHARED_KEY, entry.id, JSON.stringify(entry));
+      await this.bus.dropFrom(SHARED_KEY, dropped.map((e) => e.id));
+    } else this.save();
     return entry;
   }
 }

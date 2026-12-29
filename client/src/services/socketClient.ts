@@ -11,7 +11,8 @@ export function getSocket(): TypedClientSocket {
     singletonSocket = io(SERVER_URL || window.location.origin, {
       // Safari may refuse a WebSocket when the certificate is home-made, though it allows ordinary requests.
       // Starting with those and upgrading works in both cases.
-      transports: ['polling', 'websocket'],
+      // A server on another host has a real certificate, and may run as several copies, which polling cannot cope with.
+      transports: SERVER_URL ? ['websocket'] : ['polling', 'websocket'],
       autoConnect: true,
       reconnection: true,
       reconnectionAttempts: Infinity,
