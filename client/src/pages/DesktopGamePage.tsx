@@ -174,6 +174,7 @@ export function DesktopGamePage() {
 
     socket.on('connect', onConnect);
     socket.on('disconnect', onDisconnect);
+    socket.on('connect_error', onDisconnect);
     socket.on('session-connected', onSessionConnected);
     socket.on('controller-ready', onControllerReady);
     socket.on('controller-status', onControllerStatus);
@@ -201,6 +202,7 @@ export function DesktopGamePage() {
       clock.stop();
       socket.off('connect', onConnect);
       socket.off('disconnect', onDisconnect);
+      socket.off('connect_error', onDisconnect);
       socket.off('session-connected', onSessionConnected);
       socket.off('controller-ready', onControllerReady);
       socket.off('controller-status', onControllerStatus);

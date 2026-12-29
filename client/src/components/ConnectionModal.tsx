@@ -39,8 +39,11 @@ export function ConnectionModal({
   const controllerUrl = where?.url ?? '';
   const [copied, setCopied] = useState(false);
 
+  const serverDown = connectionStatus === 'disconnected';
+
   useEffect(() => {
-    if (!open || !session?.sessionId) return;
+    setQrDataUrl(''); // never show a code for an old session
+    if (!open || serverDown || !session?.sessionId) return;
     let active = true;
     findController(session.sessionId, address).then(async (found) => {
       if (!active) return;
@@ -60,7 +63,7 @@ export function ConnectionModal({
     return () => {
       active = false;
     };
-  }, [open, session?.sessionId, address]);
+  }, [open, serverDown, session?.sessionId, address]);
 
   const handleCopy = async () => {
     if (!controllerUrl) return;
@@ -94,14 +97,18 @@ export function ConnectionModal({
             />
           ) : (
             <div className="flex h-44 w-44 items-center justify-center rounded-xl bg-slate-900">
-              <Loader2 className="h-7 w-7 animate-spin text-emerald-400" aria-hidden="true" />
+              {serverDown ? (
+                <WifiOff className="h-8 w-8 text-red-400" aria-hidden="true" />
+              ) : (
+                <Loader2 className="h-7 w-7 animate-spin text-emerald-400" aria-hidden="true" />
+              )}
             </div>
           )}
 
           <div className="mt-3 flex items-center gap-2 rounded-lg bg-white/5 px-3 py-1.5">
             <span className="text-[10px] font-bold uppercase tracking-widest text-slate-400">ID</span>
             <span className="font-mono text-base font-bold tracking-widest text-emerald-300">
-              {session?.sessionId ?? '------'}
+              {(!serverDown && session?.sessionId) || '------'}
             </span>
           </div>
         </div>
@@ -136,10 +143,12 @@ export function ConnectionModal({
                       ? `${calibration.message}${calibration.step === 'swings' ? ` (${calibration.swings} of 3)` : ''}`
                       : `${session?.controllerDeviceLabel || 'Phone'} connected. Tap “Use as a bat” on it`
                     : connectionStatus === 'disconnected'
-                      ? 'Server unreachable — check backend'
+                      ? 'The game server is not running'
                       : connectionStatus === 'session_expired'
                         ? 'Session expired — generate a new QR'
-                        : 'Waiting for phone to scan…'}
+                        : qrDataUrl
+                          ? 'Waiting for phone to scan…'
+                          : 'Making your code…'}
               </span>
             </div>
 
@@ -154,18 +163,25 @@ export function ConnectionModal({
               </div>
             )}
 
+            {serverDown ? (
+              <p className="text-xs leading-relaxed text-slate-300">
+                The code needs the game server. Start it with <code className="font-mono text-emerald-300">npm run dev</code> in
+                the game’s folder. The code appears here by itself once it is running.
+              </p>
+            ) : (
             <ol className="space-y-1.5 text-xs leading-relaxed text-slate-300">
               <li>1. Put the phone on the same Wi-Fi and scan the code with its camera.</li>
-              {where?.secure ? (
+              {!where || where.secure ? (
                 <li>2. The first time, the phone warns that the connection is not private. That is this computer’s own certificate: choose Advanced (or Show Details), then continue.</li>
               ) : (
                 <li>2. This address is not HTTPS, so phones will only offer the swipe pad, not motion.</li>
               )}
               <li>3. Tap “Use as a bat”, allow motion, and follow the steps.</li>
-              <li>Page not loading? Allow Node.js through Windows Firewall on private networks.</li>
+              <li>Page not loading? Check both are on the same Wi-Fi, and that Windows Firewall allows Node.js.</li>
             </ol>
+            )}
 
-            {(where?.addresses.length ?? 0) > 1 && (
+            {!serverDown && (where?.addresses.length ?? 0) > 1 && (
               <label className="flex items-center gap-2 text-xs text-slate-300">
                 This computer’s address
                 <select
@@ -180,7 +196,7 @@ export function ConnectionModal({
               </label>
             )}
 
-            {controllerUrl && (
+            {controllerUrl && !serverDown && (
               <div className="flex items-center gap-2 rounded-xl border border-white/10 bg-slate-950/70 px-3 py-2">
                 <code className="min-w-0 flex-1 truncate text-[11px] text-slate-300">{controllerUrl}</code>
                 <button

@@ -11,7 +11,7 @@ The phone works as a virtual bat: the game follows which way the blade points, h
 3. The phone warns that the connection is not private, because the certificate was made on this computer. Choose **Advanced** or **Show Details**, then continue. This is needed once per phone and network address.
 4. Tap **Use as a bat**, allow motion, and calibrate: point at the screen, stand ready, play three straight drives.
 
-If the page does not load, allow Node.js through Windows Firewall on private networks. If the computer has several addresses, pick another one under the code.
+If the page does not load, allow Node.js through Windows Firewall for the type of network you are on (private or public). If the computer has several addresses, pick another one under the code.
 
 The certificate and its private key are in `server/.cert/`, which Git ignores. Do not share that folder.
 

@@ -68,7 +68,7 @@ The on-screen buttons at the bottom right play shots with a mouse.
 3. Continue past the certificate warning. It appears because this computer makes its own certificate.
 4. Tap **Use as a bat**, allow motion and follow the calibration steps.
 
-Phones allow motion sensors only over HTTPS, so the server also opens a secure address on port 3443. If the page does not load, allow Node.js through Windows Firewall on private networks. The swipe pad works without motion sensors.
+Phones allow motion sensors only over HTTPS, so the server also opens a secure address on port 3443. If the page does not load, allow Node.js through Windows Firewall for the type of network you are on (private or public). The swipe pad works without motion sensors.
 
 Press `F8` for the motion dashboard. The [phone bat guide](docs/MOTION_CONTROLLER.md) covers settings, recording, measured results and a test checklist.
 
@@ -95,7 +95,7 @@ Set the server variables in your shell; the server does not read a `.env` file. 
 
 ```bash
 npm run typecheck   # shared, server and client
-npm test            # 120 tests
+npm test            # 121 tests
 npm run build       # production build
 npm start           # serve the built game on port 3001
 ```

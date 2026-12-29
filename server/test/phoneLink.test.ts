@@ -1,3 +1,4 @@
+import net from 'node:net';
 import http from 'node:http';
 import https from 'node:https';
 import fs from 'node:fs';
@@ -10,6 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MOTION_PRESETS } from '@creasestrike/shared';
 import { SessionManager } from '../src/sessions/sessionManager';
 import { registerSocketHandlers } from '../src/sockets/socketHandlers';
+import { listenPatiently } from '../src/utils/listen';
 import { startSecureDoor } from '../src/utils/secureDoor';
 
 const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'creasestrike-'));
@@ -132,5 +134,20 @@ describe('Phone link', () => {
     const batch = next(game, 'motion-samples');
     phone.emit('motion-samples', { sessionId, rows, state: 'READY', hz: 60, sensorDelayMs: 3 });
     expect(await batch).toMatchObject({ rows });
+  });
+});
+
+describe('starting up', () => {
+  it('waits for a port the previous copy has not released yet', async () => {
+    const old = net.createServer();
+    await new Promise<void>((r) => old.listen(0, '127.0.0.1', r));
+    const { port } = old.address() as net.AddressInfo;
+    const next = net.createServer();
+    const started = listenPatiently(next, port, '127.0.0.1');
+    setTimeout(() => old.close(), 400);
+    await started;
+    expect(next.listening).toBe(true);
+    await expect(listenPatiently(net.createServer(), port, '127.0.0.1', 0)).rejects.toThrow('EADDRINUSE');
+    next.close();
   });
 });
